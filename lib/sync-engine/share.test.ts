@@ -1,8 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { readNote } from "@/lib/notebook-format";
+import { readNote, TRASH_RETENTION_MS } from "@/lib/notebook-format";
 import { newShareId, SHARE_NOTE_FILE } from "@/lib/share";
 import { createMemoryShareStore, type ShareStore } from "@/lib/share-store";
-import { createWorld, type World } from "@/test/devices";
+import type { Timers } from "@/lib/sync-engine";
+import { createWorld, type Device, type World } from "@/test/devices";
+
+const DAY = 24 * 60 * 60 * 1000;
 
 const member = "octo-member";
 const notebook = "my-notes";
@@ -157,5 +160,144 @@ describe("share links in sync", () => {
     const file = world.github.files(member, notebook)["Ephemeral.md"];
     expect(readNote(file)).toMatchObject({ share: null, body: "Gone soon\n" });
     expect(file).not.toContain("share");
+  });
+});
+
+/** A clock the test moves: the engine's `now`, so the Trash's purge can be driven thirty days on. */
+function clock(start = Date.now()): Timers & { advance: (ms: number) => void } {
+  let now = start;
+  return {
+    now: () => now,
+    setTimeout: (callback, ms) => setTimeout(callback, ms),
+    clearTimeout: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
+    advance: (ms) => {
+      now += ms;
+    },
+  };
+}
+
+/** A note shared and published from `device`. */
+async function publishedFrom(device: Device, title: string): Promise<{ id: string; share: string }> {
+  const id = device.store.createNote();
+  device.store.rename(id, title);
+  device.store.editBody(id, `${title}, for everyone\n`);
+  const share = newShareId();
+  device.store.setShare(id, share);
+  await device.sync();
+  return { id, share };
+}
+
+describe("share links of notes that leave", () => {
+  it("takes the link down while the note is in the Trash, and puts it back up when the note is restored", async () => {
+    const world = createWorld();
+    const laptop = await world.signIn(member);
+    const { id, share } = await publishedFrom(laptop, "Menu");
+    expect(await publishedNote(world, share)).not.toBeNull();
+
+    laptop.store.trashNote(id);
+    await laptop.sync();
+    expect(await publishedNote(world, share)).toBeNull();
+    // Still shared: the link is the same one when the note comes back.
+    expect(laptop.store.note(id)).toMatchObject({ share, synced: true });
+
+    laptop.store.restoreNote(id);
+    await laptop.sync();
+    expect(await publishedNote(world, share)).toMatchObject({ title: "Menu", html: expect.stringContaining("Menu, for everyone") });
+  });
+
+  it("takes the link down when the note is deleted forever", async () => {
+    const world = createWorld();
+    const laptop = await world.signIn(member);
+    const { id, share } = await publishedFrom(laptop, "Draft");
+
+    laptop.store.trashNote(id);
+    laptop.store.deleteNoteForever(id);
+    await laptop.sync();
+    expect(world.github.files(member, notebook)["Draft.md"]).toBeUndefined();
+    expect(await publishedNote(world, share)).toBeNull();
+  });
+
+  it("takes the links down when the Trash is emptied", async () => {
+    const world = createWorld();
+    const laptop = await world.signIn(member);
+    const first = await publishedFrom(laptop, "First");
+    const second = await publishedFrom(laptop, "Second");
+
+    laptop.store.trashNote(first.id);
+    laptop.store.trashNote(second.id);
+    laptop.store.emptyTrash(laptop.store.personalNotebook);
+    await laptop.sync();
+    expect(await publishedNote(world, first.share)).toBeNull();
+    expect(await publishedNote(world, second.share)).toBeNull();
+  });
+
+  it("takes a link still up for a trashed note down when the Trash purges it", async () => {
+    const world = createWorld();
+    const timers = clock();
+    const laptop = await world.signIn(member, { timers });
+    const { id, share } = await publishedFrom(laptop, "Old");
+    const copy = await world.shareStore.get(share, SHARE_NOTE_FILE);
+    laptop.store.trashNote(id);
+    await laptop.sync();
+    // A copy published before trashing took links down is still up.
+    if (copy) await world.shareStore.put(share, [copy]);
+    expect(await publishedNote(world, share)).not.toBeNull();
+
+    timers.advance(TRASH_RETENTION_MS + DAY);
+    await laptop.sync();
+    expect(world.github.files(member, notebook)[".trash/Old.md"]).toBeUndefined();
+    expect(await publishedNote(world, share)).toBeNull();
+  });
+
+  it("takes the link down when another device, or github.com, deletes the note", async () => {
+    const world = createWorld();
+    const laptop = await world.signIn(member);
+    const { share } = await publishedFrom(laptop, "Elsewhere");
+    world.github.commitFiles(member, notebook, { message: "Delete Elsewhere", files: { "Elsewhere.md": null } });
+
+    await laptop.sync();
+    expect(await publishedNote(world, share)).toBeNull();
+  });
+
+  it("keeps the link up when a pull removes a file whose share id another note still carries", async () => {
+    const world = createWorld();
+    const laptop = await world.signIn(member);
+    const { share } = await publishedFrom(laptop, "Original");
+    // A copy of the file made outside the app, then the original deleted there.
+    const text = world.github.files(member, notebook)["Original.md"];
+    world.github.commitFiles(member, notebook, { message: "Copy", files: { "Copy.md": text } });
+    await laptop.sync();
+    world.github.commitFiles(member, notebook, { message: "Delete", files: { "Original.md": null } });
+
+    await laptop.sync();
+    expect(await publishedNote(world, share)).not.toBeNull();
+  });
+
+  it("leaves the note in the notebook when its link can't be taken down, and does both with the next sync", async () => {
+    const store = createMemoryShareStore();
+    let down = false;
+    const world = createWorld({
+      shareStore: {
+        ...store,
+        delete: async (id) => {
+          if (down) throw new Error("The share store is down");
+          return store.delete(id);
+        },
+      },
+    });
+    const laptop = await world.signIn(member);
+    const { id, share } = await publishedFrom(laptop, "Stubborn");
+
+    down = true;
+    laptop.store.trashNote(id);
+    laptop.store.deleteNoteForever(id);
+    await expect(laptop.sync()).rejects.toThrow();
+    expect(world.github.files(member, notebook)["Stubborn.md"]).toBeDefined();
+    expect(await publishedNote(world, share)).not.toBeNull();
+
+    down = false;
+    await laptop.sync();
+    expect(world.github.files(member, notebook)["Stubborn.md"]).toBeUndefined();
+    expect(await publishedNote(world, share)).toBeNull();
   });
 });

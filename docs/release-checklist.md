@@ -48,7 +48,7 @@ Use your own account on a desktop browser, plus a phone and a second GitHub acco
 - [ ] **Outside edit**: edit the note on github.com; the app shows the change without a reload.
 - [ ] **Offline**: go offline (DevTools or airplane mode), create, edit and delete notes, reconnect; everything syncs. Install the app, quit it, go offline, open it: it opens with your notes.
 - [ ] **Second device**: sign in on the phone; edits on one device appear on the other. Edit different paragraphs of one note on both while one is offline, then reconnect: merged. Edit the same line on both: one version stays, the other becomes a conflict copy with a notice.
-- [ ] **Share link**: share a note with an image, open the link in a private window (no sign-in): it renders with the image. Edit the note; after sync the link shows the edit. Revoke it: the link stops working.
+- [ ] **Share link**: share a note with an image, open the link in a private window (no sign-in): it renders with the image. Edit the note; after sync the link shows the edit. Move the note to the Trash: the link stops working; restore it: the same link works again. Revoke it: the link stops working. Share another note, then delete it for good: its link stops working.
 - [ ] **Shared notebook**: create one and invite the second account. That account can now sign in even off the allow list, sees and accepts the invitation in the app, and edits; both sides see each other's changes. Remove the collaborator (or leave as them).
 - [ ] **History restore**: open History on an edited note, preview a version, view its diff, restore it: it becomes a new version and older ones remain.
 - [ ] **Trash**: delete a note, Undo; delete again, restore it from the Trash to its original folder.
