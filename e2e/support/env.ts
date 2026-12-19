@@ -76,6 +76,19 @@ export const trashMembers: Record<string, { undo: string; view: string; swipe: s
   phone: { undo: "octo-trash-undo-phone", view: "octo-trash-view-phone", swipe: "octo-trash-swipe-phone" },
 };
 
+/**
+ * Allowed members whose personal notebooks one spec writes uniquely named notes to and then finds again in the
+ * notebook tree, one per spec and Playwright project. The tree renders only the rows in view, so a notebook every
+ * spec wrote to would grow, over a full run, until the note a test looks for was scrolled out of its reach.
+ */
+export const notebookMembers = {
+  notes: { desktop: "octo-notes-desktop", phone: "octo-notes-phone" },
+  sync: { desktop: "octo-sync-desktop", phone: "octo-sync-phone" },
+  attachments: { desktop: "octo-attachments-desktop", phone: "octo-attachments-phone" },
+  sourceMode: { desktop: "octo-source-desktop", phone: "octo-source-phone" },
+  history: { desktop: "octo-history-desktop", phone: "octo-history-phone" },
+} satisfies Record<string, Record<string, string>>;
+
 /** Allowed members whose notes the share link spec publishes, one per Playwright project. */
 export const shareMembers: Record<string, string> = {
   desktop: "octo-share-desktop",
@@ -126,6 +139,7 @@ export const appEnv = {
     ...Object.values(titleMembers),
     ...Object.values(shareMembers),
     ...Object.values(trashMembers).flatMap(({ undo, view, swipe }) => [undo, view, swipe]),
+    ...Object.values(notebookMembers).flatMap((perProject) => Object.values(perProject)),
     ...Object.values(motionMembers),
   ].join(","),
   GITHUB_API_BASE_URL: fakeGitHubUrl,

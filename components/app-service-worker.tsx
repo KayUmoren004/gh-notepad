@@ -33,6 +33,9 @@ export function AppServiceWorker() {
     // A page the worker didn't serve (a first visit, or one it claimed mid-load) asks it to store the page.
     const navigation = performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined;
     const servedByWorker = (navigation?.workerStart ?? 0) > 0;
+    // The document this page loaded as. Read now: by the time the worker is ready the member may have opened a
+    // note, and the URL then names the note, not the page that was loaded (under /notes, the app shell).
+    const loadedUrl = location.pathname + location.search;
 
     // An installed worker waiting behind a controlling one is a new version.
     const offerWhenWaiting = (worker: ServiceWorker | null) => {
@@ -61,7 +64,7 @@ export function AppServiceWorker() {
 
       if (!servedByWorker) {
         const ready = await container.ready;
-        ready.active?.postMessage({ type: "CACHE_URLS", payload: { urlsToCache: [location.pathname + location.search] } });
+        ready.active?.postMessage({ type: "CACHE_URLS", payload: { urlsToCache: [loadedUrl] } });
       }
     };
 

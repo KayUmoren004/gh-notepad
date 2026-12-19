@@ -1,5 +1,8 @@
-import { members } from "./support/env";
+import { notebookMembers } from "./support/env";
 import { expect, test } from "./support/fixtures";
+
+/** This spec's own member for the running Playwright project: see `notebookMembers`. */
+const member = () => notebookMembers.notes[test.info().project.name as "desktop" | "phone"];
 
 // Every test here writes to the same member's personal notebook on the shared
 // fake GitHub, so each one names its notes uniquely.
@@ -11,7 +14,7 @@ test("a note is saved on the device, synced, still there after a reload, and on 
   fakeGitHub,
 }, testInfo) => {
   const title = `Groceries ${testInfo.project.name} ${Date.now()}`;
-  await signInAs(members.allowed);
+  await signInAs(member());
   await expect(page).toHaveURL("/notes");
 
   await page.getByRole("button", { name: "New note" }).click();
@@ -29,7 +32,7 @@ test("a note is saved on the device, synced, still there after a reload, and on 
   const status = page.getByRole("status");
   await expect(status).toHaveText("Synced", { timeout: 20_000 });
   // Synced means the notebook on GitHub has it: a Markdown file named after the title.
-  const files = await fakeGitHub.files(members.allowed, "my-notes");
+  const files = await fakeGitHub.files(member(), "my-notes");
   expect(files[`${title}.md`]).toMatch(/^---\nid: [0-9a-f-]{36}\n[\s\S]*\n---\n- Milk\n- Bread\n$/);
 
   // The note's URL survives the reload, so it is still the open note.
@@ -38,7 +41,7 @@ test("a note is saved on the device, synced, still there after a reload, and on 
   await expect(page.getByRole("textbox", { name: "Note text" }).getByRole("listitem")).toHaveText(["Milk", "Bread"]);
   await expect(page.getByRole("status")).toHaveText("Synced");
 
-  const phone = await signInOnAnotherDevice(members.allowed);
+  const phone = await signInOnAnotherDevice(member());
   await expect(phone).toHaveURL("/notes");
   await phone.getByRole("button", { name: title, exact: true }).click({ timeout: 20_000 });
   await expect(phone.getByRole("textbox", { name: "Note text" }).getByRole("listitem")).toHaveText(["Milk", "Bread"]);
@@ -51,7 +54,7 @@ test("an edit on one device shows up on the other without a reload", async ({
   signInOnAnotherDevice,
 }, testInfo) => {
   const title = `Shared thought ${testInfo.project.name} ${Date.now()}`;
-  await signInAs(members.allowed);
+  await signInAs(member());
   await page.getByRole("button", { name: "New note" }).click();
   const titleField = page.getByRole("textbox", { name: "Title" });
   await expect(titleField).toBeFocused();
@@ -65,7 +68,7 @@ test("an edit on one device shows up on the other without a reload", async ({
   await expect(page.getByRole("textbox", { name: "Note text" })).toHaveText("First draft");
   await expect(page.getByRole("status")).toHaveText("Synced", { timeout: 20_000 });
 
-  const other = await signInOnAnotherDevice(members.allowed);
+  const other = await signInOnAnotherDevice(member());
   await other.getByRole("button", { name: title, exact: true }).click({ timeout: 20_000 });
   await expect(other.getByRole("textbox", { name: "Note text" })).toHaveText("First draft");
 

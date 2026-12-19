@@ -1,6 +1,9 @@
 import type { Page } from "@playwright/test";
-import { members } from "./support/env";
+import { notebookMembers } from "./support/env";
 import { expect, test } from "./support/fixtures";
+
+/** This spec's own member for the running Playwright project: see `notebookMembers`. */
+const member = () => notebookMembers.history[test.info().project.name as "desktop" | "phone"];
 
 // Every test writes to the same member's personal notebook on the shared fake
 // GitHub, so each one names its notes uniquely.
@@ -37,15 +40,15 @@ test("a note edited across sessions can be previewed, compared and restored from
   const title = `Chronicle ${testInfo.project.name} ${Date.now()}`;
   const yesterday = new Date(Date.now() - 36 * 60 * 60 * 1000).toISOString();
   // A session long before this one: a version written outside the app, dated yesterday.
-  await fakeGitHub.addUser({ login: members.allowed });
-  await fakeGitHub.addRepo({ owner: members.allowed, name: "my-notes", files: { "README.md": "# my-notes\n" } });
-  await fakeGitHub.commitFiles(members.allowed, "my-notes", {
+  await fakeGitHub.addUser({ login: member() });
+  await fakeGitHub.addRepo({ owner: member(), name: "my-notes", files: { "README.md": "# my-notes\n" } });
+  await fakeGitHub.commitFiles(member(), "my-notes", {
     message: "Draft from another editor",
     files: { [`${title}.md`]: "First thoughts\n" },
     date: yesterday,
   });
 
-  await signInAs(members.allowed);
+  await signInAs(member());
   await openNote(page, title);
   await expect(page.getByRole("textbox", { name: "Note text" })).toContainText("First thoughts");
   // This session's edit, synced as a version of its own.
@@ -74,7 +77,7 @@ test("a note edited across sessions can be previewed, compared and restored from
   await page.getByRole("alertdialog", { name: "Restore this version?" }).getByRole("button", { name: "Restore" }).click();
   await expect(page.getByRole("textbox", { name: "Note text" })).toHaveText("First thoughts");
   await expect(page.getByRole("status")).toHaveText("Synced", synced);
-  const files = await fakeGitHub.files(members.allowed, "my-notes");
+  const files = await fakeGitHub.files(member(), "my-notes");
   expect(files[`${title}.md`]).toMatch(/First thoughts\n$/);
   await expect(versions.getByRole("listitem").first()).toContainText(/Today .*2 changes/, synced);
   await versions.getByRole("button", { name: "Show this session's changes" }).click();
@@ -88,7 +91,7 @@ test("offline, History says it needs a connection instead of failing, and loads 
   isMobile,
 }, testInfo) => {
   const title = `Unplugged ${testInfo.project.name} ${Date.now()}`;
-  await signInAs(members.allowed);
+  await signInAs(member());
   await page.getByRole("button", { name: "New note" }).click();
   const titleField = page.getByRole("textbox", { name: "Title" });
   await expect(titleField).toBeFocused();

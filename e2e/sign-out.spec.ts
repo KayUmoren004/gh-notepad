@@ -128,9 +128,10 @@ test("removing with unsynced changes warns first, naming the notes that would lo
   const { first } = signOutMembers[testInfo.project.name];
   const stamp = `${testInfo.project.name} ${Date.now()}`;
   const titles = [`Unsynced A ${stamp}`, `Unsynced B ${stamp}`];
-  await signInAs(first);
-  // GitHub is out of reach: the notes are saved on the device and nowhere else.
+  // GitHub is out of reach: the notes are saved on the device and nowhere else. Routed before signing in:
+  // routing while the OAuth redirect lands on /notes could miss that page's requests, letting the notes sync.
   await page.route(NOTEBOOK_ROUTES, (route) => route.abort());
+  await signInAs(first);
   await createNote(page, titles[0], "Only here");
   // On a phone the open note covers the list, and its "Notes" button leads back.
   if (isMobile) await page.getByRole("button", { name: "Notes", exact: true }).click();
