@@ -1,9 +1,8 @@
 import type { Metadata } from "next";
 import { cookies } from "next/headers";
 import { SharedNoteView } from "@/components/share/shared-note-view";
-import { uiState } from "@/lib/dev-fixtures";
+import { isUiStateName, uiState } from "@/lib/dev-fixtures";
 import { UI_STATE_COOKIE } from "@/lib/dev-fixtures/gate";
-import { isUiStateName } from "@/lib/dev-fixtures/states";
 import { renderShareHtml } from "@/lib/share";
 
 export const metadata: Metadata = { title: "Share page" };

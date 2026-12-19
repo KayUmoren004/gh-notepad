@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { mergeIncoming } from "./merge";
+import { mergeIncoming } from "./editor";
 
 const base = "# Plan\n\nFirst paragraph.\n\nLast paragraph.\n";
 

@@ -26,7 +26,10 @@ The request path, browser to GitHub:
 4. **Route handlers** (`app/api/`) are one-line adapters over `notebookApiFromEnv()`, `sharedNotebooksApiFromEnv()` or `authFromEnv()`.
 5. **GitHub gateway** is the only code that knows GitHub's URLs, payloads and errors. Its base URLs come from `GITHUB_API_BASE_URL` and `GITHUB_OAUTH_BASE_URL`, which is how tests swap in the fake GitHub.
 
-Modules live in `lib/<module>/` with their public interface in `index.ts`; callers and tests import the module, never its internal files. Server-only modules begin with `import "server-only"`.
+Modules live in `lib/<module>/` with their public interface in `index.ts`; callers and tests import the module, never its internal files. Server-only modules begin with `import "server-only"`. Two exceptions, both deliberate:
+
+- **Extra entry files.** A module may name further public entry files in its `index.ts` docblock, to keep a heavy or server-only part out of the chunks that need the rest; callers import those by path (`lib/source-mode/editor.ts`, `lib/dev-fixtures/gate.ts` and `states.ts`). Nothing else in the module is importable from outside it.
+- **Internal seams in a module's own tests.** A test beside the code may import that module's own files to pin a pure algorithm the interface only reaches through a whole sync (`lib/sync-engine/merge.test.ts`, `batches.test.ts`); the behaviour still gets its test at the module's interface. Other modules' tests never do.
 
 | Module | Role |
 | --- | --- |

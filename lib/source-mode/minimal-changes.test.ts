@@ -1,6 +1,6 @@
 import { EditorSelection, EditorState } from "@codemirror/state";
 import { describe, expect, test } from "vitest";
-import { minimalChanges } from "./minimal-changes";
+import { minimalChanges } from ".";
 
 /** `before` edited by the changes, as CodeMirror would apply them, with the cursor at `cursor` mapped through. */
 function apply(before: string, after: string, cursor = 0): { text: string; cursor: number } {

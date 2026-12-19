@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { initialMode, rememberedMode, rememberMode, type ModeStorage } from "./mode-memory";
+import { initialMode, rememberedMode, rememberMode, type ModeStorage } from ".";
 
 function memory(): ModeStorage & { keys: () => string[] } {
   const items = new Map<string, string>();

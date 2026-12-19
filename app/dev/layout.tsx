@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { connection } from "next/server";
+import { devToolsEnabled } from "@/lib/dev-fixtures/gate";
 
 export const metadata: Metadata = { robots: { index: false, follow: false } };
 
@@ -11,6 +12,6 @@ export const metadata: Metadata = { robots: { index: false, follow: false } };
  */
 export default async function DevLayout({ children }: LayoutProps<"/dev">) {
   await connection();
-  if (process.env.NODE_ENV !== "development" && process.env.ENABLE_DEV_ROUTES !== "1") notFound();
+  if (!devToolsEnabled()) notFound();
   return children;
 }
