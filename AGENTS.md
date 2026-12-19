@@ -44,6 +44,7 @@ Modules live in `lib/<module>/` with their public interface in `index.ts`; calle
 | `share`, `share-store` | Share links: rendering and publishing; Vercel Blob or in-memory storage. |
 | `rich-text`, `source-mode` | The editors' pure parts: Markdown codec and round-trip preservation, CodeMirror helpers. |
 | `notebook-tree`, `tags`, `search`, `history`, `attachments` | Pure helpers for the sidebar, tags, offline search, the History panel and images. |
+| `format` | Pure: natural name order and English number and count formatting, the same in the UI and commit messages. |
 | `dev-fixtures` | The development-only data toggle's fixture states, behind `devToolsEnabled()`. |
 
 **Composition**: modules take their dependencies (`fetch`, clock, gateway) as arguments; a `…FromEnv(env, deps)` function wires them from environment variables (see `lib/auth/auth.ts`).
