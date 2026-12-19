@@ -9,6 +9,9 @@ import type { PushedNote } from "./batches";
  * - A note that lands in a commit with a share id in its frontmatter has its
  *   published copy replaced once the push is done, by the share route, which
  *   reads the note from the notebook's head.
+ * - So does a shared note a pull brings changed (edited on github.com, or by
+ *   another device), so the link reflects the latest synced edits wherever
+ *   they were made. Each device that pulls the change republishes it once.
  * - A shared note that leaves (moved to the Trash, deleted for good, emptied
  *   or purged from the Trash, or removed in the notebook by another device or
  *   on github.com) has its published copy taken down before the change is
@@ -20,6 +23,8 @@ import type { PushedNote } from "./batches";
 export interface ShareLinks {
   /** Notes a commit just landed; the shared ones among them are republished by the next `republish`. */
   landed: (notebook: string, notes: readonly PushedNote[]) => void;
+  /** Notes a pull just brought changed from the notebook (`records` as they were before it); the shared ones are republished by the next `republish`. */
+  pulled: (notebook: string, records: readonly SyncRecord[], changes: readonly PullChange[]) => void;
   /**
    * Republishes every note waiting for it. One that failed stays waiting for
    * the next sync, and the failure is thrown so the sync reports and retries it.
@@ -78,6 +83,17 @@ export function createShareLinks(store: DeviceStore, remote: Remote): ShareLinks
   return {
     landed: (notebook, notes) => {
       for (const note of notes) if (readNote(note.text).share) wait(notebook, note.id);
+    },
+
+    pulled: (notebook, records, changes) => {
+      const byId = new Map(records.map((record) => [record.id, record]));
+      for (const change of changes) {
+        if ("remove" in change || !change.base) continue;
+        // A note new to this device was published by whoever shared it; only a change to one this device knew counts.
+        const before = byId.get(change.id)?.base;
+        if (!before || (before.sha === change.base.sha && before.path === change.base.path)) continue;
+        if (!isTrashPath(change.base.path) && shareOf(change.base.text)) wait(notebook, change.id);
+      }
     },
 
     republish: async (notebook, ref) => {

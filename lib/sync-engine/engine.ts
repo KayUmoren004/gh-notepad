@@ -328,6 +328,7 @@ export function createSyncEngine({
       migration ? [...changes, ...migration.notes] : changes,
       folderChanges,
     );
+    shares.pulled(id, records, changes);
     if (found.length > 0) {
       store.sync.addConflicts(
         found.map(({ noteId, copyId }): Conflict => ({

@@ -115,6 +115,21 @@ describe("share links in sync", () => {
     expect((await publishedNote(world, share))?.html).toContain("Item two");
   });
 
+  it("republishes a shared note when a pull brings an edit made on github.com", async () => {
+    const world = createWorld();
+    const laptop = await world.signIn(member);
+    const { share } = await publishedFrom(laptop, "Recipe");
+    const file = world.github.files(member, notebook)["Recipe.md"];
+    world.github.commitFiles(member, notebook, {
+      message: "Edit Recipe on github.com",
+      files: { "Recipe.md": file.replace("Recipe, for everyone", "Recipe, edited on github.com") },
+    });
+
+    await laptop.sync();
+    expect((await publishedNote(world, share))?.html).toContain("Recipe, edited on github.com");
+    expect(laptop.engine.getStatus().state).toBe("idle");
+  });
+
   it("reports a publish that failed and does it with the next sync", async () => {
     const world = createWorld({ shareStore: failingOnce() });
     const laptop = await world.signIn(member);
