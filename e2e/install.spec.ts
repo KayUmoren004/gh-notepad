@@ -143,6 +143,9 @@ test("installed on a notched phone, every screen keeps its controls clear of the
   await expect(page).toHaveURL("/notes");
   expect(await intoTheInsets(page)).toEqual([]);
 
+  // The offline screen comes from the service worker: going offline before it has
+  // installed would leave the browser's own error page instead.
+  await waitUntilControlled(page);
   await context.setOffline(true);
   await page.goto("/invite-only");
   await expect(page.getByRole("heading", { name: "You're offline" })).toBeVisible();
