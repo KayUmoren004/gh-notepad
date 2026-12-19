@@ -1,11 +1,17 @@
 # gh-notepad
 
-An invite-only, local-first notepad: notes are Markdown files in GitHub repositories (notebooks) that each member owns or collaborates on. Everything is saved on the device first and synced to GitHub in the background. The v2 rebuild is planned in spec issue #1; vocabulary is in [`GLOSSARY.md`](GLOSSARY.md) and decisions in [`docs/adr/`](docs/adr/).
+An invite-only, local-first notepad. Notes are plain Markdown files in GitHub repositories (notebooks): each member has a private personal notebook (`my-notes`) and may collaborate on shared notebooks. Everything is saved on the device first and synced to GitHub in the background, so it works offline and nothing typed is lost. It has a rich text and a source editor, folders and tags, offline search with a ⌘K palette, version history, a Trash, read-only share links, and it installs as a PWA.
+
+- Vocabulary: [`GLOSSARY.md`](GLOSSARY.md)
+- Decisions: [`docs/adr/`](docs/adr/)
+- Technical research and library choices: [`docs/research/v2-technical-research.md`](docs/research/v2-technical-research.md)
+- Architecture, module map and test conventions: [`AGENTS.md`](AGENTS.md)
+- Deploying: [`docs/release-checklist.md`](docs/release-checklist.md)
 
 ## Requirements
 
-- Node.js 22.13 or later (CI and Vercel use Node 24).
-- A GitHub OAuth App whose callback URL is `<NEXT_PUBLIC_APP_URL>/api/auth/callback`. The app requests the scopes `repo read:user` with PKCE.
+- Node.js 22.13 or later (`engines` in `package.json`; CI uses Node 24).
+- A GitHub OAuth App whose callback URL is `<NEXT_PUBLIC_APP_URL>/api/auth/callback`. The app requests the scopes `repo read:user` and signs in with PKCE.
 
 ## Environment
 
@@ -16,9 +22,10 @@ An invite-only, local-first notepad: notes are Markdown files in GitHub reposito
 | `SESSION_SECRET` | At least 32 random characters; encrypts the session cookie. Changing it signs everyone out. |
 | `OWNER_GITHUB_USER` | The owner's GitHub login; always allowed to sign in. Anyone the owner invites to one of their notebooks may sign in too, and their invitation is accepted as they do. |
 | `ALLOWED_GITHUB_USERS` | Other logins allowed to sign in, comma-separated (case-insensitive). |
-| `NEXT_PUBLIC_ATTACHMENT_LIMIT_BYTES` | Optional: the largest image a note may attach, in bytes (see [Known limits](#known-limits)). Default 4 MB (`4194304`); never over 10 MB. Set at build time, since the browser reads it too. |
 | `BLOB_READ_WRITE_TOKEN` | A Vercel Blob store's read-write token: where share links' published copies live, as private blobs. Without it, copies are kept in the server's memory and last until it restarts (fine for development and tests, not for a deployment). |
+| `NEXT_PUBLIC_ATTACHMENT_LIMIT_BYTES` | Optional: the largest image a note may attach, in bytes (see [Known limits](#known-limits)). Default 4 MB (`4194304`); never over 10 MB. Set at build time, since the browser reads it too. |
 | `GITHUB_API_BASE_URL`, `GITHUB_OAUTH_BASE_URL` | Test-only: point the GitHub gateway at the fake GitHub. Leave unset in production. |
+| `ENABLE_DEV_ROUTES` | Test-only: `1` serves the `/dev` harness pages and the data toggle from a production build. Leave unset in production. |
 
 ## Development
 
@@ -27,7 +34,20 @@ npm install
 npm run dev        # http://localhost:3000, with the variables above in .env.local
 ```
 
-To work without a real OAuth App, run the app against the fake GitHub: see [`test/fake-github/README.md`](test/fake-github/README.md#over-http-playwright-local-development).
+To work without a real OAuth App, run the app against the fake GitHub, an in-memory GitHub used by every test: see [`test/fake-github/README.md`](test/fake-github/README.md#over-http-playwright-local-development). Under `npm run dev`, `/notes` shows a data toggle that swaps the member's notebooks for fixture states (empty, worst-case data and so on) to check layouts.
+
+## Tests and checks
+
+```bash
+npm run typecheck  # route types, then tsc
+npm run lint
+npm test           # Vitest: unit and integration tests, *.test.ts beside the code
+npm run test:e2e   # Playwright: builds the app and starts it next to the fake GitHub
+```
+
+CI runs all four on every push (`.github/workflows/ci.yml`). Before the first local Playwright run, install its browser with `npx playwright install chromium`. Locally Playwright reuses an app or fake GitHub already listening on ports 3100 and 4010; stop them, or choose other ports with `E2E_APP_PORT` and `E2E_FAKE_GITHUB_PORT`, to test a fresh build. Run one spec or one viewport with e.g. `npx playwright test e2e/sync.spec.ts --project=phone` (the projects are `desktop` and `phone`).
+
+Next.js 16.4.4 sometimes stops `next dev`, `next build` or the Playwright run with `SecurityFatalError: Your version of Next.js is affected by a known security vulnerability … Retry the same command to continue`; running the command again works. See the open item in the release checklist.
 
 ## Installable app
 
@@ -35,17 +55,11 @@ Production builds register a service worker (`app/sw.ts`, bundled with esbuild b
 
 `npm run dev` runs without the service worker and unregisters one left behind by a local production build. The manifest is `app/manifest.ts`; `node scripts/generate-icons.mjs` redraws every icon from the landing page's wordmark.
 
-## Checks
-
-```bash
-npm run typecheck  # route types, then tsc
-npm run lint
-npm test           # Vitest
-npm run test:e2e   # Playwright: builds the app and starts it next to the fake GitHub
-```
-
-CI runs all four on every push (`.github/workflows/ci.yml`). Locally, Playwright reuses an app or fake GitHub already listening on ports 3100 and 4010; stop them to test a fresh build.
-
 ## Known limits
 
+- **Ten devices per member.** GitHub keeps at most 10 tokens per user per OAuth App and scope set, so signing in on an eleventh device or browser silently revokes the oldest token. That device's notes stay on it; its sync pauses and asks the member to sign in again.
 - **Images up to 4 MB each.** An attachment reaches GitHub in one request to the app, and serverless hosting caps a request body (Vercel at about 4.5 MB), so the app refuses larger images where they are pasted, dropped or picked, with "Images must be under 4 MB", and stores nothing. The limit is `NEXT_PUBLIC_ATTACHMENT_LIMIT_BYTES`, read by the device's check and by the attachments route alike, and never more than the 10 MB cap in [ADR 0003](docs/adr/0003-attachments-live-in-the-notebook.md). Should a deployment still refuse an image a device already holds (a limit lowered after the app was loaded), the note syncs without it and the sidebar lists the image with a Remove button; sync never retries it.
+- **No view-only collaborators.** GitHub gives every collaborator on a personal-account repository write access, so everyone in a shared notebook can edit it. Read-only sharing is done with share links ([ADR 0004](docs/adr/0004-github-is-the-permission-system.md)).
+- **One account per browser at a time**, and **version history needs a connection** (it is read from GitHub's commits).
+- **No real-time co-editing.** Concurrent edits meet at sync: non-overlapping changes merge, overlapping ones keep this device's version and save the other as a conflict copy.
+- **Expiring OAuth tokens are not refreshed.** The session stores a refresh token when GitHub issues one, but nothing uses it yet, so with expiring tokens enabled on the OAuth App members would be asked to sign in again every 8 hours. Leave that setting off (see the release checklist).

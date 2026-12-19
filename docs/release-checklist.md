@@ -1,0 +1,83 @@
+# v2 release checklist
+
+For the owner, deploying v2 to Vercel in place of v1. Work through it top to bottom; the smoke test and the phone checks need real accounts and devices, so only you can run them. Variables are described in [`README.md`](../README.md#environment) and the limits in [Known limits](../README.md#known-limits).
+
+## 1. Before merging
+
+- [ ] CI is green on the pull request (typecheck, lint, Vitest, Playwright; `.github/workflows/ci.yml`).
+- [ ] Decide the open items at the end of this list.
+
+## 2. GitHub OAuth App
+
+Keep the existing OAuth App (github.com → Settings → Developer settings → OAuth Apps).
+
+- [ ] **Authorization callback URL** is exactly `<NEXT_PUBLIC_APP_URL>/api/auth/callback`, e.g. `https://notes.example.com/api/auth/callback`. v1 used the same path, so this only changes if the domain does. An OAuth App has one callback URL, so Vercel preview deployments (other domains) can't sign in with it.
+- [ ] **Homepage URL** is the production origin.
+- [ ] **PKCE**: nothing to switch on. The app sends an `S256` code challenge and a `state` value on every sign-in.
+- [ ] **Expiring tokens: leave off.** The session keeps a refresh token when GitHub issues one, but v2 never refreshes with it, so expiring tokens would sign every member out of sync after 8 hours. (Open item B.)
+- [ ] **Scopes**: v2 asks for `repo read:user` (v1 asked for `repo user:email`), so everyone sees GitHub's consent screen once on their first v2 sign-in. Nothing to set on the App.
+
+## 3. Vercel project settings
+
+- [ ] **Node.js version** (Project Settings → Build and Deployment): 24.x, matching CI. `package.json` declares `"engines": { "node": ">=22.13" }`, which Vercel honours over the dashboard setting if they disagree; after the first deploy, check the build log shows Node 22.13 or later.
+- [ ] **Environment variables** for Production (Project Settings → Environment Variables):
+
+  | Variable | Value | New in v2 |
+  | --- | --- | --- |
+  | `NEXT_PUBLIC_APP_URL` | The production origin, `https://…`, no trailing slash | |
+  | `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` | The OAuth App's | |
+  | `SESSION_SECRET` | 32+ random characters, e.g. `openssl rand -base64 48`. Changing it later signs everyone out. | yes |
+  | `OWNER_GITHUB_USER` | Your GitHub login | yes |
+  | `ALLOWED_GITHUB_USERS` | Other logins allowed in, comma-separated (may be empty) | yes |
+  | `BLOB_READ_WRITE_TOKEN` | A Vercel Blob store's token, now used for share links (see below) | changed use |
+  | `NEXT_PUBLIC_ATTACHMENT_LIMIT_BYTES` | Optional; leave unset for 4 MB | yes |
+
+- [ ] **Unset in production**: `GITHUB_API_BASE_URL`, `GITHUB_OAUTH_BASE_URL`, `ENABLE_DEV_ROUTES`. They exist for tests only.
+- [ ] **Blob store**: share links publish their copies as *private* blobs (`access: "private"` in `lib/share-store/blob.ts`). If the v1 store doesn't accept private blobs, create a store that does and use its token; the share-link step of the smoke test shows whether it works. Without the token, share links live in one server instance's memory and break.
+- [ ] **Keep v1's Blob images.** v1 notes link to public Blob URLs, and the v1 migration keeps those links as they are, so deleting the old images breaks them in migrated notes.
+- [ ] `NEXT_PUBLIC_*` values are baked in at build time: redeploy after changing them.
+
+## 4. Smoke test with a real account
+
+Use your own account on a desktop browser, plus a phone and a second GitHub account where noted.
+
+- [ ] **Sign in**: the landing page loads signed out; "Sign in with GitHub" shows the consent screen and lands on `/notes`. `my-notes` exists on GitHub and is private.
+- [ ] **Access gate** (second account not on the allow list): it lands on the invite-only screen.
+- [ ] **Write**: create a note and type straight away; the indicator goes from Saved to Synced. On github.com the note is `<title>.md` with YAML frontmatter, in one commit with a readable message. Rename it: the file is renamed, not duplicated.
+- [ ] **Editor**: slash menu, a table, a code block, a task list; toggle source mode and back. Paste an image: it appears under `attachments/` in the repository and renders on github.com.
+- [ ] **Outside edit**: edit the note on github.com; the app shows the change without a reload.
+- [ ] **Offline**: go offline (DevTools or airplane mode), create, edit and delete notes, reconnect; everything syncs. Install the app, quit it, go offline, open it: it opens with your notes.
+- [ ] **Second device**: sign in on the phone; edits on one device appear on the other. Edit different paragraphs of one note on both while one is offline, then reconnect: merged. Edit the same line on both: one version stays, the other becomes a conflict copy with a notice.
+- [ ] **Share link**: share a note with an image, open the link in a private window (no sign-in): it renders with the image. Edit the note; after sync the link shows the edit. Revoke it: the link stops working.
+- [ ] **Shared notebook**: create one and invite the second account. That account can now sign in even off the allow list, sees and accepts the invitation in the app, and edits; both sides see each other's changes. Remove the collaborator (or leave as them).
+- [ ] **History restore**: open History on an edited note, preview a version, view its diff, restore it: it becomes a new version and older ones remain.
+- [ ] **Trash**: delete a note, Undo; delete again, restore it from the Trash to its original folder.
+- [ ] **Sign out**: the dialog offers keeping or removing this device's notes, and warns if anything is unsynced.
+- [ ] **v1 migration**, if `my-notes` still holds v1 data (`notes/*.json`, `metadata.json`): the first sign-in converts it into Markdown notes in one or more commits and shows a notice, listing any file it couldn't read. Spot-check a few notes against v1.
+- [ ] **Update prompt**: after a second deployment, an open app shows "Update available" and Reload picks up the new build.
+
+## 5. Checks on real phones
+
+Emulation can't show these. Check on an iPhone (Safari, and the installed app) and an Android phone (Chrome).
+
+- [ ] **No zoom on focus** in the palette search, note title, tag field, rich-text body, source mode, link field, dialog inputs and the tree's rename field, including landscape on a large iPhone and on an iPad.
+- [ ] **No gray tap flash** on tree rows, toolbar buttons, Recent rows and chips; **no stuck hover** after tapping tree rows, "…" buttons, toolbar buttons and History rows.
+- [ ] **Press feedback** (a slight scale) shows on iOS Safari, and becomes a fade with Reduce Motion on.
+- [ ] **Taps feel immediate**: no 300 ms delay on rows and toolbar buttons.
+- [ ] **Long press**: a button doesn't select its label; Recent rows and the "Sign in" / "Back to the start" links show no link preview or callout.
+- [ ] **Safe areas** around the notch / Dynamic Island and home indicator, portrait and landscape, in Safari and installed: sidebar header, top bar, palette, History sheet, Move to sheet, format bar, Update available notice, Undo toast, share page.
+- [ ] **Status bar colour** blends with the home screen (sidebar `#1f1e1c`) and the editor (`#191817`).
+- [ ] **Formatting bar sits on top of the keyboard** on iOS and Android: while scrolling the note, during the keyboard's show/hide animation, with the QuickType bar, and with a hardware keyboard attached. The cursor stays visible above it when typing at the end of a long note.
+- [ ] **Edge swipe back** from the left edge below the top bar: a natural flick pops the note, a slow drag under a third of the width snaps back. It doesn't fight iOS Safari's own edge-swipe Back (no double pop) or Android's back gesture.
+- [ ] **Rubber-banding**: inner scrollers (tree, editor, menus, History, Trash, code blocks sideways) bounce, the page never moves, and Android never pulls to refresh.
+- [ ] **Full-height shell** while Safari's URL bar shows and collapses, and with the Android keyboard open: nothing ends up under browser chrome.
+- [ ] **Landscape**: sidebar and note layout work and the top-bar actions are reachable.
+- [ ] **Reduced motion** (iOS: Settings → Accessibility → Motion → Reduce Motion; Android: Remove animations): the note push, History sheet and Move to sheet fade instead of sliding, menus fade without scaling, a swiped note fades where it was let go, pressed controls fade.
+- [ ] **Tablet with a hardware keyboard**: ⌘K then a palette action ("New folder", "Share") opens its dialog without animation; Enter on a tree row's "…" opens its menu without animation.
+- [ ] **Installed app** opens offline, and the Update available notice rises in clear of the home indicator.
+- [ ] **An older phone**: scrolling a 1,000-note tree stays smooth, and the sidebar and History width transitions are smooth on a tablet.
+
+## Open items for the owner
+
+- **A. Next.js security upgrade.** `package.json` pins `next` and `eslint-config-next` at `16.4.4` (the lockfile installs 16.4.4). `next dev`, `next build` and the Playwright web server sometimes exit with `SecurityFatalError: Your version of Next.js is affected by a known security vulnerability`, suggesting `next upgrade --agent=security …`; rerunning the command continues with a warning. `npm audit` (run 2026-12-19) lists `next` 16.0.0–16.4.4 under moderate-severity advisories (GHSA-mfr8-8qww-v76h, GHSA-vc7v-qv4w-wrv8, GHSA-7qx7-33qx-rqx2, GHSA-f3mh-rxg3-f5g2, GHSA-pc58-hwjq-p385, GHSA-rhh4-g77r-r9qj, GHSA-vvgp-ww4w-46vf) and names 16.5.3, a minor upgrade, as the fix. For weighing them: the app's code has no `"use cache"`, `unstable_cache`, Edge-runtime routes or `next/image`. Upgrading means bumping both packages and letting CI run; not done in v2.
+- **B. Expiring OAuth tokens.** Token refresh isn't implemented (refresh tokens are stored in the session and never used). Until it is, keep expiring tokens off on the OAuth App.
