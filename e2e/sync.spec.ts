@@ -1,7 +1,10 @@
 import type { Page } from "@playwright/test";
-import { members } from "./support/env";
+import { notebookMembers } from "./support/env";
 import { expect, test } from "./support/fixtures";
 import { waitUntilAvailableOffline } from "./support/service-worker";
+
+/** This spec's own member for the running Playwright project: see `notebookMembers`. */
+const member = () => notebookMembers.sync[test.info().project.name as "desktop" | "phone"];
 
 // Every test writes to the same member's personal notebook on the shared fake
 // GitHub, so each one names its notes uniquely.
@@ -50,10 +53,10 @@ test("edits to different parts of a note on two devices, one of them offline, ar
   fakeGitHub,
 }, testInfo) => {
   const title = `Merge ${testInfo.project.name} ${Date.now()}`;
-  await signInAs(members.allowed);
+  await signInAs(member());
   await writeNote(page, title, "Alpha\nBravo\nCharlie");
 
-  const other = await signInOnAnotherDevice(members.allowed);
+  const other = await signInOnAnotherDevice(member());
   await other.getByRole("button", { name: title, exact: true }).click({ timeout: 20_000 });
   await expect(other.getByRole("textbox", { name: "Note text" })).toContainText("Charlie");
   await expect(other.getByRole("status")).toHaveText("Synced");
@@ -73,7 +76,7 @@ test("edits to different parts of a note on two devices, one of them offline, ar
   await expect(otherText).toContainText("Alpha from the laptop", synced);
   await expect(otherText).toContainText("Charlie from the phone");
   await expect(other.getByRole("status")).toHaveText("Synced", synced);
-  const files = await fakeGitHub.files(members.allowed, "my-notes");
+  const files = await fakeGitHub.files(member(), "my-notes");
   expect(files[`${title}.md`]).toMatch(/Alpha from the laptop\n\nBravo\n\nCharlie from the phone\n$/);
   expect(files[`${title} (conflict copy).md`]).toBeUndefined();
 
@@ -90,10 +93,10 @@ test("edits to the same line on two devices keep each device's own text, with th
   isMobile,
 }, testInfo) => {
   const title = `Clash ${testInfo.project.name} ${Date.now()}`;
-  await signInAs(members.allowed);
+  await signInAs(member());
   await writeNote(page, title, "Alpha\nBravo\nCharlie");
 
-  const other = await signInOnAnotherDevice(members.allowed);
+  const other = await signInOnAnotherDevice(member());
   await other.getByRole("button", { name: title, exact: true }).click({ timeout: 20_000 });
   await expect(other.getByRole("textbox", { name: "Note text" })).toContainText("Charlie");
   await expect(other.getByRole("status")).toHaveText("Synced");
@@ -121,7 +124,7 @@ test("edits to the same line on two devices keep each device's own text, with th
   await expect(notice).toHaveCount(0);
 
   // Both versions are in the notebook: nothing was lost.
-  const files = await fakeGitHub.files(members.allowed, "my-notes");
+  const files = await fakeGitHub.files(member(), "my-notes");
   expect(files[`${title}.md`]).toMatch(/Alpha from the phone\n\nBravo\n\nCharlie\n$/);
   expect(files[`${title} (conflict copy).md`]).toMatch(/Alpha from the laptop\n\nBravo\n\nCharlie\n$/);
   expect(Object.keys(files).filter((path) => path.startsWith(title))).toHaveLength(2);
@@ -142,7 +145,7 @@ test("an expired session asks the member to sign in again, keeps their writing, 
   isMobile,
 }, testInfo) => {
   const title = `Expired ${testInfo.project.name} ${Date.now()}`;
-  await signInAs(members.allowed);
+  await signInAs(member());
   await writeNote(page, title, "Before the session ended");
 
   // The session ends (it expired, or GitHub revoked the token): the next sync is refused.
@@ -159,13 +162,13 @@ test("an expired session asks the member to sign in again, keeps their writing, 
   await showList(page, isMobile);
 
   await prompt.getByRole("link", { name: "Sign in again" }).click();
-  await page.getByRole("button", { name: `Authorize as ${members.allowed}` }).click();
+  await page.getByRole("button", { name: `Authorize as ${member()}` }).click();
   await expect(page).toHaveURL("/notes");
   await page.getByRole("button", { name: title, exact: true }).click();
   await expect(page.getByRole("textbox", { name: "Note text" })).toContainText("Before the session ended, and after");
   await expect(page.getByRole("status")).toHaveText("Synced", synced);
   await expect(page.getByRole("alert", { name: "Sign in again to sync" })).toHaveCount(0);
-  const files = await fakeGitHub.files(members.allowed, "my-notes");
+  const files = await fakeGitHub.files(member(), "my-notes");
   expect(files[`${title}.md`]).toMatch(/Before the session ended, and after\n$/);
 });
 
@@ -181,7 +184,7 @@ test.describe("opening the app offline", () => {
     isMobile,
   }, testInfo) => {
     const title = `Offline ${testInfo.project.name} ${Date.now()}`;
-    await signInAs(members.allowed);
+    await signInAs(member());
     await writeNote(page, title, "Written online");
     await showList(page, isMobile);
     await waitUntilAvailableOffline(page);
@@ -200,7 +203,7 @@ test.describe("opening the app offline", () => {
     await reconnect(page);
     await page.getByRole("button", { name: title, exact: true }).click();
     await expect(page.getByRole("status")).toHaveText("Synced", synced);
-    const files = await fakeGitHub.files(members.allowed, "my-notes");
+    const files = await fakeGitHub.files(member(), "my-notes");
     expect(files[`${title}.md`]).toMatch(/Written online, edited offline\n$/);
   });
 });

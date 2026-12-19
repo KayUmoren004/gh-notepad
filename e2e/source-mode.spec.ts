@@ -1,7 +1,10 @@
 import { readFileSync } from "node:fs";
 import type { Locator, Page } from "@playwright/test";
-import { members } from "./support/env";
+import { notebookMembers } from "./support/env";
 import { expect, test } from "./support/fixtures";
+
+/** This spec's own member for the running Playwright project: see `notebookMembers`. */
+const member = () => notebookMembers.sourceMode[test.info().project.name as "desktop" | "phone"];
 
 // Source mode on its own in the dev harness at /dev/source-mode, and the
 // switch between rich text mode and source mode in the notes app.
@@ -111,13 +114,13 @@ test("a note with Markdown rich text mode can't show opens in source mode; switc
   const title = `Raw ${testInfo.project.name} ${Date.now()}`;
   const body =
     "# Agenda\n\nSome _emphasis_ and __strong__ text.\n\n* one\n    * nested\n\n<details>\n<summary>Raw HTML</summary>\n</details>\n";
-  await fakeGitHub.addUser({ login: members.allowed });
-  await fakeGitHub.addRepo({ owner: members.allowed, name: "my-notes", files: { "README.md": "# my-notes\n" } });
-  await fakeGitHub.commitFiles(members.allowed, "my-notes", {
+  await fakeGitHub.addUser({ login: member() });
+  await fakeGitHub.addRepo({ owner: member(), name: "my-notes", files: { "README.md": "# my-notes\n" } });
+  await fakeGitHub.commitFiles(member(), "my-notes", {
     message: "Written on github.com",
     files: { [`${title}.md`]: body },
   });
-  await signInAs(members.allowed);
+  await signInAs(member());
   await page.getByRole("button", { name: title, exact: true }).click({ timeout: 20_000 });
 
   await expectMode(page, "Source");
@@ -134,7 +137,7 @@ test("a note with Markdown rich text mode can't show opens in source mode; switc
   if (isMobile) await page.getByRole("button", { name: "Notes", exact: true }).click();
   await page.getByRole("button", { name: "New note" }).click();
   await expect(page.getByRole("status")).toHaveText("Synced", { timeout: 20_000 });
-  expect((await fakeGitHub.files(members.allowed, "my-notes"))[`${title}.md`]).toBe(body);
+  expect((await fakeGitHub.files(member(), "my-notes"))[`${title}.md`]).toBe(body);
 
   // The chosen mode is remembered for the note on this device, and not for other notes.
   // The reload keeps the new note open (its URL survives); on a phone that note covers the tree.
@@ -161,7 +164,7 @@ test("a note with Markdown rich text mode can't show opens in source mode; switc
 
   // Edits made in source mode sync like any other edit, and the rest of the file is as it was.
   await expect(page.getByRole("status")).toHaveText("Synced", { timeout: 20_000 });
-  const files = await fakeGitHub.files(members.allowed, "my-notes");
+  const files = await fakeGitHub.files(member(), "my-notes");
   expect(withoutFrontmatter(files[`${title}.md`])).toBe(body.replace("* nested", "* nested items"));
 });
 
@@ -170,7 +173,7 @@ test("a note written in the app opens in rich text mode, and source mode arrives
   signInAs,
 }, testInfo) => {
   const title = `Plain ${testInfo.project.name} ${Date.now()}`;
-  await signInAs(members.allowed);
+  await signInAs(member());
   await page.getByRole("button", { name: "New note" }).click();
   // The new note's title takes focus once the note has rendered; keystrokes before then go nowhere.
   await expect(page.getByRole("textbox", { name: "Title" })).toBeFocused();

@@ -1,7 +1,10 @@
 import type { Locator, Page } from "@playwright/test";
-import { members } from "./support/env";
+import { notebookMembers } from "./support/env";
 import { expect, test } from "./support/fixtures";
 import { waitUntilAvailableOffline } from "./support/service-worker";
+
+/** This spec's own member for the running Playwright project: see `notebookMembers`. */
+const member = () => notebookMembers.attachments[test.info().project.name as "desktop" | "phone"];
 
 // Attachments: images pasted, dropped or picked into a note live in the
 // notebook under attachments/ and behave like text offline (ADR 0003). Every
@@ -123,7 +126,7 @@ test.describe("offline", () => {
     fakeGitHub,
   }, testInfo) => {
     const title = `Trip notes ${testInfo.project.name} ${Date.now()}`;
-    await signInAs(members.allowed);
+    await signInAs(member());
     await expect(page).toHaveURL("/notes");
     await waitUntilAvailableOffline(page);
     const body = await newNote(page, title);
@@ -147,12 +150,12 @@ test.describe("offline", () => {
     await expect(page.getByRole("status")).toHaveText("Synced", { timeout: 20_000 });
 
     // The note links the attachment from the repository root, and the notebook holds its bytes unchanged.
-    const files = await fakeGitHub.files(members.allowed, "my-notes");
+    const files = await fakeGitHub.files(member(), "my-notes");
     const link = /!\[\]\((\/attachments\/[0-9a-f-]{36}\.png)\)/.exec(files[`${title}.md`] ?? "")?.[1];
     expect(link).toBeDefined();
     // Images are inline: pasted at the cursor, right after what was typed.
     expect(files[`${title}.md`]).toContain(`Day one![](${link})`);
-    expect(await fakeGitHub.fileBytes(members.allowed, "my-notes", (link as string).slice(1))).toEqual(pngBytes);
+    expect(await fakeGitHub.fileBytes(member(), "my-notes", (link as string).slice(1))).toEqual(pngBytes);
   });
 });
 
@@ -163,23 +166,25 @@ test("an image picked from the slash menu is synced and shown on another device 
   signInOnAnotherDevice,
 }, testInfo) => {
   const title = `Postcard ${testInfo.project.name} ${Date.now()}`;
-  await signInAs(members.allowed);
+  await signInAs(member());
   const body = await newNote(page, title);
 
+  // Listening turns on Playwright's file chooser interception, which takes effect asynchronously: started just
+  // before the Enter that opens the picker, the picker could open first and never be reported.
+  const chooser = page.waitForEvent("filechooser");
   await page.keyboard.type("/image");
   await expect(page.getByRole("option", { name: "Image" })).toBeVisible();
-  const chooser = page.waitForEvent("filechooser");
   await page.keyboard.press("Enter");
   await (await chooser).setFiles({ name: "beach.png", mimeType: "image/png", buffer: Buffer.from(pngBytes) });
   await expectLoadedImage(body, /^blob:/);
   await expect(page.getByRole("status")).toHaveText("Synced", { timeout: 20_000 });
 
-  const other = await signInOnAnotherDevice(members.allowed);
+  const other = await signInOnAnotherDevice(member());
   const served = other.waitForResponse((response) => response.url().includes("/attachments/"));
   await other.getByRole("button", { name: title, exact: true }).click({ timeout: 20_000 });
   const image = await expectLoadedImage(
     other.getByRole("textbox", { name: "Note text" }),
-    /\/api\/notebooks\/octo-member\/my-notes\/attachments\/[0-9a-f-]{36}\.png\?branch=main$/,
+    new RegExp(`/api/notebooks/${member()}/my-notes/attachments/[0-9a-f-]{36}\\.png\\?branch=main$`),
   );
   await expect(image).toHaveAttribute("alt", "beach");
 
@@ -198,7 +203,7 @@ test("a file that isn't an image, or is over the deployment's limit, is refused 
   fakeGitHub,
 }, testInfo) => {
   const title = `Not an image ${testInfo.project.name} ${Date.now()}`;
-  await signInAs(members.allowed);
+  await signInAs(member());
   const body = await newNote(page, title);
   await page.keyboard.type("Text only");
 
@@ -212,7 +217,7 @@ test("a file that isn't an image, or is over the deployment's limit, is refused 
   await expect(imagesIn(body)).toHaveCount(0);
   await expect(page.getByRole("status")).toHaveText("Synced", { timeout: 20_000 });
   expect(await attachmentsOnDevice(page)).toBe(0);
-  const files = await fakeGitHub.files(members.allowed, "my-notes");
+  const files = await fakeGitHub.files(member(), "my-notes");
   expect(files[`${title}.md`]).toMatch(/Text only\n$/);
   expect(files[`${title}.md`]).not.toContain("attachments");
 });
