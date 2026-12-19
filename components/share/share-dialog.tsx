@@ -119,7 +119,11 @@ export function ShareDialog({ noteId, open, onOpenChange }: ShareDialogProps) {
           <div className="flex flex-col gap-2">
             <div className="flex items-center gap-2">
               <Input
-                ref={linkField}
+                ref={(field) => {
+                  linkField.current = field;
+                  // Scrolled to its end: the share id is the part that tells one link from another, not the origin.
+                  if (field) field.scrollLeft = field.scrollWidth;
+                }}
                 readOnly
                 value={link}
                 aria-label="Share link"
