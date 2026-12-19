@@ -8,6 +8,7 @@ import {
   movedPath,
   notePath,
   originalPath,
+  PERSONAL_NOTEBOOK,
   purgeTime,
   readNote,
   sanitizeFolderName,
@@ -364,7 +365,7 @@ export function notebookId(owner: string, repo: string): string {
 }
 
 export function personalNotebookId(login: string): string {
-  return notebookId(login, "my-notes");
+  return notebookId(login, PERSONAL_NOTEBOOK);
 }
 
 export async function openDeviceStore(options: DeviceStoreOptions): Promise<DeviceStore> {

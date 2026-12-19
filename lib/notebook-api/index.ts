@@ -4,7 +4,6 @@ import { authFromEnv, type ActiveSession, type CookieReader, type Session } from
 import {
   gatewayFromEnv,
   GitHubError,
-  PERSONAL_NOTEBOOK,
   type GitHubGateway,
   type MemberGitHub,
   type NotebookLocation,
@@ -19,7 +18,7 @@ import {
   isAttachmentPath,
   sizeLimitMessage,
 } from "@/lib/attachments";
-import { isNotePath, isSafePath } from "@/lib/notebook-format";
+import { isAccountName, isNotePath, isPersonalNotebook, isRepositoryName, isSafePath } from "@/lib/notebook-format";
 import { ApiFailure, invalid, jsonBody, pathSegments, reply, routeHandler, type RouteContext } from "@/lib/route-kit";
 import { isShareId, publishShare, revokeShare, shareUrl } from "@/lib/share";
 import { shareStoreFromEnv, type ShareStore } from "@/lib/share-store";
@@ -89,8 +88,6 @@ export function notebookApiFromEnv(
 }
 
 const MAX_FILE_CHARS = 1_000_000;
-const OWNER = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
-const REPO = /^[A-Za-z0-9._-]{1,100}$/;
 const SHA = /^[0-9a-f]{40}$/;
 
 function isBranch(branch: string): boolean {
@@ -161,10 +158,8 @@ export function createNotebookApi({
     owner: string,
     repo: string,
   ): Promise<RepositoryName> {
-    if (!OWNER.test(owner) || !REPO.test(repo)) throw invalid("Invalid notebook");
-    const personal =
-      owner.toLowerCase() === session.member.login.toLowerCase() && repo.toLowerCase() === PERSONAL_NOTEBOOK;
-    if (personal) return { owner, repo };
+    if (!isAccountName(owner) || !isRepositoryName(repo)) throw invalid("Invalid notebook");
+    if (isPersonalNotebook({ owner, repo }, session.member.login)) return { owner, repo };
     const key = `${session.member.login}\u0000${owner}/${repo}`.toLowerCase();
     if (confirmed.has(key)) return { owner, repo };
     const notebook = await gitHub.findNotebook({ owner, repo });

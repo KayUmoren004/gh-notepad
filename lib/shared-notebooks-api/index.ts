@@ -4,7 +4,6 @@ import { authFromEnv, type ActiveSession, type CookieReader } from "@/lib/auth";
 import {
   gatewayFromEnv,
   GitHubError,
-  PERSONAL_NOTEBOOK,
   type Collaborator,
   type GitHubGateway,
   type Notebook,
@@ -12,6 +11,7 @@ import {
   type NotebookRepository,
   type SharedNotebooksGitHub,
 } from "@/lib/github-gateway";
+import { isAccountName, isPersonalNotebook, isRepositoryName, isUsername, PERSONAL_NOTEBOOK } from "@/lib/notebook-format";
 import { ApiFailure, done, invalid, jsonBody, pathSegments, reply, routeHandler, type RouteContext } from "@/lib/route-kit";
 
 /**
@@ -99,12 +99,6 @@ export function sharedNotebooksApiFromEnv(
   });
 }
 
-/** GitHub's username rule for someone being invited: letters, digits and single hyphens, no hyphen at either end, at most 39. */
-const USERNAME = /^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}$/;
-/** Existing accounts named in a path: looser, since some logins predate the rule above. */
-const ACCOUNT = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/;
-/** GitHub's repository name rule; GitHub would silently rewrite anything else. */
-const REPOSITORY = /^[A-Za-z0-9._-]{1,100}$/;
 const INVITATION_ID = /^[1-9][0-9]{0,15}$/;
 
 const sameLogin = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
@@ -112,13 +106,13 @@ const sameLogin = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 /** A GitHub login: a username to invite (typed by the member, so `@` and spaces are forgiven), or an existing account. */
 function login(value: unknown, kind: "username" | "account"): string {
   const candidate = typeof value === "string" ? (kind === "username" ? value.trim().replace(/^@/, "") : value) : "";
-  if (!(kind === "username" ? USERNAME : ACCOUNT).test(candidate)) throw invalid(`Not a GitHub ${kind}`);
+  if (!(kind === "username" ? isUsername : isAccountName)(candidate)) throw invalid(`Not a GitHub ${kind}`);
   return candidate;
 }
 
 function repositoryName(value: unknown): string {
   const name = typeof value === "string" ? value : "";
-  if (!REPOSITORY.test(name) || name === "." || name === ".." || name.toLowerCase().endsWith(".git")) {
+  if (!isRepositoryName(name)) {
     throw invalid("A notebook name uses letters, digits, '.', '-' and '_', up to 100 of them");
   }
   return name;
@@ -139,7 +133,7 @@ export function createSharedNotebooksApi({ appUrl, activeSession, github }: Shar
   /** The shared notebook a route names. The member's personal notebook is never shared. */
   function sharedNotebook(member: string, owner: string, repo: string): NotebookRepository {
     const notebook = { owner: login(owner, "account"), repo: repositoryName(repo) };
-    if (sameLogin(notebook.owner, member) && notebook.repo.toLowerCase() === PERSONAL_NOTEBOOK) {
+    if (isPersonalNotebook(notebook, member)) {
       throw invalid("Your personal notebook stays private");
     }
     return notebook;

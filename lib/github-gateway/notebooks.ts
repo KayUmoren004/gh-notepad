@@ -1,9 +1,10 @@
 import "server-only";
 import { createHash } from "node:crypto";
+import { PERSONAL_NOTEBOOK } from "@/lib/notebook-format";
 import { GitHubError, record, text, type ApiCall } from "./http";
 
-/** The personal notebook's repository name, in the member's own account. */
-export const PERSONAL_NOTEBOOK = "my-notes";
+/** The personal notebook's repository name, in the member's own account (`lib/notebook-format` owns it). */
+export { PERSONAL_NOTEBOOK };
 
 /** Blob reads in flight at once, well under GitHub's 100 concurrent requests. */
 const BLOB_CONCURRENCY = 8;

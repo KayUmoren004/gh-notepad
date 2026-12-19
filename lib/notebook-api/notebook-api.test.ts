@@ -67,6 +67,21 @@ describe("notebook routes", () => {
     },
   );
 
+  it.each(["notes.git", "Notes.GIT", "x".repeat(101)])(
+    "refuse the repository name %j as the shared-notebook routes do, before asking GitHub anything",
+    async (repo) => {
+      const world = createWorld();
+      const laptop = await world.signIn(member);
+      const before = world.github.requests().length;
+
+      const notebookRoute = await world.callApi(`/api/notebooks/${member}/${encodeURIComponent(repo)}/head?branch=main`, { as: laptop });
+      const sharedRoute = await world.callApi(`/api/notebooks/${member}/${encodeURIComponent(repo)}/collaborators`, { as: laptop });
+
+      expect([notebookRoute.status, sharedRoute.status]).toEqual([400, 400]);
+      expect(world.github.requests().slice(before)).toEqual([]);
+    },
+  );
+
   it("refuse writes posted from another site", async () => {
     const world = createWorld();
     const laptop = await world.signIn(member);
