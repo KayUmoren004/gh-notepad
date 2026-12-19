@@ -91,6 +91,12 @@ export const titleMembers: Record<string, string> = {
   phone: "octo-title-phone",
 };
 
+/** Allowed members whose personal notebooks the motion spec opens menus, dialogs and panels in, one per Playwright project. */
+export const motionMembers: Record<string, string> = {
+  desktop: "octo-motion-desktop",
+  phone: "octo-motion-phone",
+};
+
 const oauthApp = {
   GITHUB_CLIENT_ID: "e2e-client-id",
   GITHUB_CLIENT_SECRET: "e2e-client-secret",
@@ -120,6 +126,7 @@ export const appEnv = {
     ...Object.values(titleMembers),
     ...Object.values(shareMembers),
     ...Object.values(trashMembers).flatMap(({ undo, view, swipe }) => [undo, view, swipe]),
+    ...Object.values(motionMembers),
   ].join(","),
   GITHUB_API_BASE_URL: fakeGitHubUrl,
   GITHUB_OAUTH_BASE_URL: fakeGitHubUrl,
