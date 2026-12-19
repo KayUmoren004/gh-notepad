@@ -25,4 +25,4 @@ export { NoteScreen, type NoteScreenProps, type ScreenPhase } from "./note-scree
 export { useShortcuts } from "./shortcuts";
 export { Sidebar, type SidebarProps } from "./sidebar";
 export { SidebarProvider, useOptionalSidebar, useSidebar, type SidebarState } from "./sidebar-state";
-export { TopBar, type TopBarProps } from "./top-bar";
+export { TopBar, type BackHandler, type TopBarProps } from "./top-bar";

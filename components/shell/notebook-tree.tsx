@@ -350,7 +350,7 @@ function Row({
           aria-haspopup="menu"
           aria-expanded={menuOpen}
           title="Actions"
-          onClick={(event: MouseEvent<HTMLButtonElement>) => openRowMenuFrom(event.currentTarget)}
+          onClick={(event: MouseEvent<HTMLButtonElement>) => openRowMenuFrom(event.currentTarget, { instant: event.detail === 0 })}
           className={cn(
             "pressable absolute inset-y-0 right-0 flex w-10 items-center justify-center text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
             "md:inset-y-auto md:right-1 md:h-5 md:w-5 md:rounded-sm md:hover:bg-sidebar-accent md:hover:text-sidebar-foreground",
@@ -415,7 +415,7 @@ function RenameField({
       onBlur={() => finish(true)}
       autoComplete="off"
       enterKeyHint="done"
-      className="h-7 min-w-0 flex-1 rounded-sm bg-background px-1 text-base text-foreground ring-1 ring-ring/60 outline-none md:h-5 md:text-sm"
+      className="h-7 min-w-0 flex-1 rounded-sm bg-background px-1 text-base text-foreground ring-1 ring-ring/60 outline-none md:pointer-fine:h-5 md:pointer-fine:text-sm"
     />
   );
 }

@@ -67,14 +67,26 @@
   }
 }
 
-/* Press feedback: responds the moment a finger or button goes down, not on release. */
+/*
+ * Press feedback: responds the moment a finger or button goes down, not on release.
+ * Pressables are controls, links among them (Recent rows, link buttons): a long
+ * press shows no iOS link preview or callout.
+ */
 @utility pressable {
+  -webkit-touch-callout: none;
   transition-property: color, background-color, border-color, box-shadow, opacity, scale;
   transition-duration: var(--duration-press);
   transition-timing-function: var(--ease-out);
 
   &:active:not(:disabled, [aria-disabled="true"]) {
     scale: var(--press-scale);
+  }
+
+  /* Reduced motion keeps the press, as a fade instead of a scale. */
+  @media (prefers-reduced-motion: reduce) {
+    &:active:not(:disabled, [aria-disabled="true"]) {
+      opacity: 0.7;
+    }
   }
 }
 
@@ -348,7 +360,7 @@
 
   /* Code blocks, highlighted by lowlight's `hljs-*` classes. */
   .rich-text pre {
-    @apply overflow-x-auto rounded-lg border bg-card px-4 py-3 font-mono text-sm leading-6;
+    @apply overflow-x-auto overscroll-x-contain rounded-lg border bg-card px-4 py-3 font-mono text-sm leading-6;
     tab-size: 4;
   }
   .rich-text pre code {
