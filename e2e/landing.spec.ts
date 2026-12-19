@@ -121,3 +121,14 @@ test("with reduced motion the entrance only fades", async ({ page }) => {
   expect(frames.length).toBeGreaterThan(0);
   for (const frame of frames) expect(frame).toEqual({ opacity: 0, moved: false });
 });
+
+test("the page preloads the text font, not the code font it barely shows", async ({ page }) => {
+  const response = await page.request.get("/");
+  const preloads = [response.headers()["link"] ?? "", ...((await response.text()).match(/<link[^>]+rel="preload"[^>]*>/g) ?? [])]
+    .join("\n")
+    .split(/,|\n/)
+    .filter((link) => link.includes('as="font"') || link.includes("as=font"));
+
+  expect(preloads.some((link) => link.includes("Geist-Variable") || link.includes("Geist_Variable"))).toBe(true);
+  expect(preloads.filter((link) => /GeistMono/.test(link))).toEqual([]);
+});

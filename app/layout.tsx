@@ -1,5 +1,5 @@
 import type { Metadata, Viewport } from "next";
-import { GeistMono } from "geist/font/mono";
+import { GeistMono } from "./fonts";
 import { GeistSans } from "geist/font/sans";
 import { AppServiceWorker } from "@/components/app-service-worker";
 import { Toaster } from "@/components/ui/sonner";
