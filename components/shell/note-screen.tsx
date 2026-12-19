@@ -61,6 +61,7 @@ export function NoteScreen({ open, animate, onBack, onPhaseChange, children }: N
   useEffect(() => {
     if (phase === "closed" && screen.current) {
       screen.current.style.translate = "";
+      screen.current.style.opacity = "";
       screen.current.style.transition = "";
     }
     onPhaseChange?.(phase);
@@ -101,10 +102,12 @@ export function NoteScreen({ open, animate, onBack, onPhaseChange, children }: N
     if (!state.engaged || !element) return;
     const dx = Math.max(0, event.clientX - state.x);
     const velocity = dx / Math.max(1, performance.now() - state.at);
-    // A flick is enough; otherwise a third of the way.
-    const pop = !cancelled && (dx > element.offsetWidth / 3 || velocity > 0.5);
+    // A flick is enough (a natural one, ~0.11 px/ms); otherwise a third of the way.
+    const pop = !cancelled && (dx > element.offsetWidth / 3 || velocity > 0.11);
     element.style.transition = "translate var(--duration-base) var(--ease-out), opacity var(--duration-base) var(--ease-out)";
-    element.style.translate = pop ? "100% 0" : "0px 0";
+    // Off by the push offset, which reduced motion zeroes: the screen then fades where the finger left it.
+    element.style.translate = pop ? `max(${dx}px, var(--push-offset)) 0` : "0px 0";
+    if (pop) element.style.opacity = "0";
     let finished = false;
     const done = () => {
       if (finished) return;

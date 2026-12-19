@@ -4,7 +4,7 @@ import { FileText, Folder, Trash2, Undo2 } from "lucide-react";
 import { useMemo, useState, useSyncExternalStore } from "react";
 import { whenLabel } from "@/components/history/format";
 import { useNotepad } from "@/components/notes/notepad-provider";
-import { TopBar } from "@/components/shell/top-bar";
+import { TopBar, type BackHandler } from "@/components/shell/top-bar";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -35,7 +35,7 @@ type Confirming = { kind: "item"; item: TrashItem } | { kind: "empty" } | null;
  * first. Shown where a note would be: beside the sidebar on desktop, pushed
  * over it on a phone.
  */
-export function TrashView({ onBack }: { onBack?: () => void }) {
+export function TrashView({ onBack }: { onBack?: BackHandler }) {
   const { store } = useNotepad();
   const items = useTrashItems();
   const [confirming, setConfirming] = useState<Confirming>(null);
@@ -89,7 +89,7 @@ export function TrashView({ onBack }: { onBack?: () => void }) {
       </div>
 
       <AlertDialog open={confirming !== null} onOpenChange={(open) => !open && setConfirming(null)}>
-        <AlertDialogContent className="duration-200 ease-out motion-reduce:data-open:zoom-in-100 motion-reduce:data-closed:zoom-out-100">
+        <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>
               <span className="break-words">

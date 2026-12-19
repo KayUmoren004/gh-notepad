@@ -7,11 +7,14 @@ import { cn } from "@/lib/utils";
 import { Breadcrumb } from "./breadcrumb";
 import { useOptionalSidebar } from "./sidebar-state";
 
+/** Goes back; from the keyboard (`instant`), without the slide. */
+export type BackHandler = (options?: { instant?: boolean }) => void;
+
 export interface TopBarProps {
   /** `notebook / folder / … / note`, shown on desktop. */
   crumbs?: readonly string[];
   /** On a phone, the note covers the tree: a back button leads to it. */
-  onBack?: () => void;
+  onBack?: BackHandler;
   /** What the back button says: the folder the note is in, or "Notes". */
   backLabel?: string;
   /** The right-hand group: the Saved / Synced indicator, then actions. */
@@ -37,7 +40,7 @@ export function TopBar({ crumbs, onBack, backLabel = "Notes", children, classNam
             aria-label="Show sidebar"
             title="Show sidebar"
             className="hidden text-muted-foreground md:inline-flex"
-            onClick={() => sidebar.toggle()}
+            onClick={(event) => sidebar.toggle({ instant: event.detail === 0 })}
           >
             <PanelLeftOpen aria-hidden />
           </Button>
@@ -48,7 +51,7 @@ export function TopBar({ crumbs, onBack, backLabel = "Notes", children, classNam
             variant="ghost"
             size="sm"
             className="-ml-1 max-w-48 min-w-0 shrink justify-start pl-1 text-muted-foreground md:hidden"
-            onClick={onBack}
+            onClick={(event) => onBack({ instant: event.detail === 0 })}
           >
             <ChevronLeft aria-hidden className="size-5!" />
             <span className="truncate text-sm">{backLabel}</span>

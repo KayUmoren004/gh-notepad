@@ -58,7 +58,7 @@ export function LeaveNotebookDialog({
 
   return (
     <AlertDialog open={open} onOpenChange={change}>
-      <AlertDialogContent className="duration-200 ease-out motion-reduce:data-open:zoom-in-100 motion-reduce:data-closed:zoom-out-100">
+      <AlertDialogContent>
         <AlertDialogHeader>
           <AlertDialogTitle>
             <span className="break-words">Leave {notebook.name}?</span>

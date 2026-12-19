@@ -12,6 +12,7 @@ interface UpdatePromptProps {
 /**
  * A quiet notice that a new version of the app is installed and waiting.
  * The live region stays mounted so screen readers announce the notice when it appears.
+ * It rises in with a transition from its starting style (a fade alone under reduced motion).
  */
 export function UpdatePrompt({ open, onReload, onDismiss }: UpdatePromptProps) {
   return (
@@ -22,7 +23,7 @@ export function UpdatePrompt({ open, onReload, onDismiss }: UpdatePromptProps) {
       {open && (
         <div
           role="status"
-          className="pointer-events-auto m-4 flex animate-enter items-center gap-1 rounded-xl border bg-popover py-1.5 pr-1.5 pl-4 text-sm text-popover-foreground shadow-lg"
+          className="pointer-events-auto m-4 flex items-center transition-[opacity,translate] duration-(--duration-enter) ease-out starting:translate-y-(--enter-offset) starting:opacity-0 gap-1 rounded-xl border bg-popover py-1.5 pr-1.5 pl-4 text-sm text-popover-foreground shadow-lg"
         >
           <span className="mr-2">Update available</span>
           <Button size="sm" onClick={onReload}>

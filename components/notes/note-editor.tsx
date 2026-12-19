@@ -5,7 +5,7 @@ import { HistoryButton, HistoryPanel, useHistoryPanel } from "@/components/histo
 import { usePaletteAction } from "@/components/palette";
 import { RichTextMode, type RichTextModeHandle } from "@/components/rich-text-mode";
 import { ShareButton } from "@/components/share";
-import { TopBar } from "@/components/shell";
+import { TopBar, type BackHandler } from "@/components/shell";
 import { ModeToggle, SourceMode } from "@/components/source-mode";
 import { breadcrumbOf } from "@/lib/notebook-tree";
 import { MoreMenu } from "./more-menu";
@@ -46,7 +46,7 @@ export function NoteEditor({
   /** Puts the cursor in the title with it selected, for a note just created. */
   focusTitle?: boolean;
   /** On a phone, where the note covers the tree, the top bar's back button calls this. */
-  onBack?: () => void;
+  onBack?: BackHandler;
 }) {
   const { store } = useNotepad();
   const note = useNote(noteId);
@@ -143,7 +143,7 @@ export function NoteEditor({
         {/* The note's actions: the mode toggle now, history, share and more as their tickets land. */}
         <div data-slot="note-actions" className="flex shrink-0 items-center gap-0.5">
           <ModeToggle mode={mode} onChange={switchMode} />
-          <HistoryButton open={history.open} onToggle={() => history.toggle()} />
+          <HistoryButton open={history.open} onToggle={history.toggle} />
           <ShareButton noteId={noteId} />
           <MoreMenu note={note} onRename={() => (title.current?.focus(), title.current?.select())} />
         </div>
@@ -197,7 +197,7 @@ export function NoteEditor({
           )}
         </div>
       </div>
-      <HistoryPanel note={note} open={history.open} instant={history.instant} onClose={() => history.close()} imageSrc={images.editorProps.imageSrc} />
+      <HistoryPanel note={note} open={history.open} instant={history.instant} onClose={history.close} imageSrc={images.editorProps.imageSrc} />
       </div>
     </article>
   );
