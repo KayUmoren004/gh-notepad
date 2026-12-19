@@ -91,6 +91,16 @@
   padding-left: env(safe-area-inset-left, 0px);
   padding-right: env(safe-area-inset-right, 0px);
 }
+/*
+ * `pt-safe-4`, `pb-safe-8`: a spacing step plus the inset. `pt-2 pt-safe` would
+ * replace the 0.5rem with the inset (0 off-notch), not add to it.
+ */
+@utility pt-safe-* {
+  padding-top: calc(var(--spacing) * --value(number) + env(safe-area-inset-top, 0px));
+}
+@utility pb-safe-* {
+  padding-bottom: calc(var(--spacing) * --value(number) + env(safe-area-inset-bottom, 0px));
+}
 
 /* ---------------------------------------------------------------- Color */
 

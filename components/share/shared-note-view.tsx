@@ -17,7 +17,7 @@ export function SharedNoteView({ title, html, updated: updatedAt }: { title: str
   const updated = updatedOn(updatedAt);
   return (
     <div className="flex min-h-dvh flex-col px-safe">
-      <main className="mx-auto w-full max-w-2xl flex-1 px-6 pt-10 pt-safe pb-16 md:pt-16">
+      <main className="mx-auto w-full max-w-2xl flex-1 px-6 pt-safe-10 pb-16 md:pt-safe-16">
         <article>
           <header className="flex flex-col gap-2">
             <h1 className="text-3xl font-semibold tracking-tight text-balance wrap-anywhere">{title}</h1>
@@ -31,7 +31,7 @@ export function SharedNoteView({ title, html, updated: updatedAt }: { title: str
           <div className="rich-text mt-8" dangerouslySetInnerHTML={{ __html: html }} />
         </article>
       </main>
-      <footer className="mx-auto w-full max-w-2xl px-6 pb-8 pb-safe text-sm text-muted-foreground">
+      <footer className="mx-auto w-full max-w-2xl px-6 pb-safe-8 text-sm text-muted-foreground">
         <Link href="/" className="underline decoration-muted-foreground/60 underline-offset-2 hover:text-foreground">
           Shared from Notepad
         </Link>

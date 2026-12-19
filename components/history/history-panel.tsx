@@ -243,7 +243,7 @@ function VersionList({ history, onSelect }: { history: History; onSelect: (versi
           History needs a connection · showing the versions this device has
         </p>
       )}
-      <ul aria-label="Versions" className="min-h-0 flex-1 overflow-y-auto overscroll-contain py-1 pb-safe">
+      <ul aria-label="Versions" className="min-h-0 flex-1 overflow-y-auto overscroll-contain pt-1 pb-safe-1">
         {sessions.map((session) => (
           <SessionRow key={session.versions[0].commit} session={session} login={store.account.login} onSelect={onSelect} />
         ))}
@@ -411,7 +411,7 @@ function VersionView({
           ))}
       </div>
 
-      <div className="shrink-0 border-t p-3 pb-safe">
+      <div className="shrink-0 border-t px-3 pt-3 pb-safe-3">
         <AlertDialog open={confirming} onOpenChange={setConfirming}>
           <AlertDialogTrigger
             render={<Button variant="outline" className="w-full" />}

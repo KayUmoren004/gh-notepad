@@ -92,7 +92,7 @@ export function Sidebar({ member, openId, onOpen, onCreate, onSearch, trashOpen 
       aria-label="Sidebar"
       className={cn("flex h-full w-full flex-col bg-sidebar text-sidebar-foreground md:w-68 md:border-r md:border-sidebar-border", className)}
     >
-      <div className="shrink-0 px-2 pt-2 pt-safe">
+      <div className="shrink-0 px-2 pt-safe-2">
         <div className="flex h-9 items-center gap-1 pl-2">
           <AccountMenu member={member} className="min-w-0 flex-1" />
           <Button
@@ -184,7 +184,7 @@ export function Sidebar({ member, openId, onOpen, onCreate, onSearch, trashOpen 
         </section>
       </nav>
 
-      <div className="flex shrink-0 flex-col gap-px border-t border-sidebar-border px-2 py-2 pb-safe">
+      <div className="flex shrink-0 flex-col gap-px border-t border-sidebar-border px-2 pt-2 pb-safe-2">
         <TagsSection filter={tagFilter} />
         <SidebarAction
           icon={Trash2}
