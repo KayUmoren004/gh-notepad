@@ -32,9 +32,10 @@ Modules live in `lib/<module>/` with their public interface in `index.ts`; calle
 | --- | --- |
 | `notebook-format` | Pure: note files (Markdown + YAML frontmatter via `yaml`), titles as file names, folders, `.trash/`, v1 migration. |
 | `device-store` | IndexedDB per GitHub account, in-memory mirror, intent-level operations, the version cache. |
-| `sync-engine` | Single-flight pull/merge/push, conflict copies, attachments upload, share republishing, v1 migration commits. |
+| `sync-engine` | Single-flight pull/merge/push, conflict copies, attachments upload, share links kept in step with their notes, v1 migration commits. |
 | `remote` | Client side of the route contract (`contract.ts`). |
 | `notebook-api`, `shared-notebooks-api` | Server: the route handlers' logic (session, name/path checks, error mapping). |
+| `route-kit` | Server: what both route APIs share: failures and their replies, path and body parsing, the cross-site check, the session (refreshed on the way). |
 | `github-gateway` | Server: every GitHub call. |
 | `auth` | Server: OAuth with PKCE and `state`, the access gate, the iron-session cookie. |
 | `share`, `share-store` | Share links: rendering and publishing; Vercel Blob or in-memory storage. |

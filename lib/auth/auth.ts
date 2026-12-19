@@ -38,6 +38,20 @@ export interface CookieReader {
   get: (name: string) => { value: string } | undefined;
 }
 
+/** A session cookie to set on a response. */
+export interface SessionCookie {
+  name: string;
+  value: string;
+  options: ReturnType<typeof sessionCookieOptions>;
+}
+
+/** The session a request carries, ready to act on GitHub with. */
+export interface ActiveSession {
+  session: Session;
+  /** Set when the session changed (its GitHub token was refreshed): the cookie the response must carry. */
+  cookie: SessionCookie | null;
+}
+
 /** The sign-in routes, plus reading the session they create. */
 export interface Auth {
   /** `GET /api/auth/login`: starts a sign-in attempt and sends the browser to GitHub. */
@@ -48,6 +62,8 @@ export interface Auth {
   signOut: (request: NextRequest) => Promise<NextResponse>;
   /** The session in the request's cookies. Server-only: it holds the GitHub token. */
   readSession: (cookies: CookieReader) => Promise<Session | null>;
+  /** The session in the request's cookies, for routes that call GitHub with its token. */
+  activeSession: (cookies: CookieReader) => Promise<ActiveSession | null>;
 }
 
 /** The auth routes configured from the environment (see README for the variables). */
@@ -93,6 +109,11 @@ export function createAuth({ appUrl, sessionSecret, access, github }: AuthOption
     const response = redirect(path);
     response.cookies.set(SIGN_IN_COOKIE, "", { ...signInCookie, maxAge: 0 });
     return response;
+  }
+
+  async function readSession(cookies: CookieReader): Promise<Session | null> {
+    const seal = cookies.get(SESSION_COOKIE)?.value;
+    return seal ? unsealSession(seal, sessionSecret) : null;
   }
 
   return {
@@ -175,9 +196,11 @@ export function createAuth({ appUrl, sessionSecret, access, github }: AuthOption
       return response;
     },
 
-    readSession: async (cookies) => {
-      const seal = cookies.get(SESSION_COOKIE)?.value;
-      return seal ? unsealSession(seal, sessionSecret) : null;
+    readSession,
+
+    activeSession: async (cookies) => {
+      const session = await readSession(cookies);
+      return session ? { session, cookie: null } : null;
     },
   };
 }
