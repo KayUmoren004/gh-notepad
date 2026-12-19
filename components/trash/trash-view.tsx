@@ -1,9 +1,9 @@
 "use client";
 
 import { FileText, Folder, Trash2, Undo2 } from "lucide-react";
-import { useMemo, useState, useSyncExternalStore } from "react";
+import { useMemo, useState } from "react";
 import { whenLabel } from "@/components/history/format";
-import { useNotepad } from "@/components/notes/notepad-provider";
+import { useDeviceState, useNotepad } from "@/components/notes/notepad-provider";
 import { TopBar, type BackHandler } from "@/components/shell/top-bar";
 import {
   AlertDialog,
@@ -17,12 +17,11 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { TRASH_RETENTION_DAYS } from "@/lib/notebook-format";
-import { formatNoteCount, notebookName, trashItems, type TrashItem } from "@/lib/notebook-tree";
+import { formatNoteCount, placeOf, trashItems, type TrashItem } from "@/lib/notebook-tree";
 
 /** What is in the Trash across the device's notebooks, the latest first. */
 export function useTrashItems(): TrashItem[] {
-  const { store } = useNotepad();
-  const { notes, folders } = useSyncExternalStore(store.subscribe, store.getState, store.getState);
+  const { notes, folders } = useDeviceState();
   return useMemo(() => trashItems(notes.values(), folders.values()), [notes, folders]);
 }
 
@@ -118,7 +117,7 @@ export function TrashView({ onBack }: { onBack?: BackHandler }) {
 
 function TrashRow({ item, onRestore, onDelete }: { item: TrashItem; onRestore: () => void; onDelete: () => void }) {
   const Icon = item.kind === "folder" ? Folder : FileText;
-  const from = [notebookName(item.notebook), ...(item.from ? item.from.split("/") : [])].join(" / ");
+  const from = placeOf({ notebook: item.notebook, folder: item.from }).join(" / ");
   const details = [
     item.trashed ? `Deleted ${whenLabel(item.trashed)}` : "Deleted earlier",
     `from ${from}`,

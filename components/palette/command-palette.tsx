@@ -3,7 +3,7 @@
 import { Dialog } from "@base-ui/react/dialog";
 import { FileText, Search, SquarePen, X, type LucideIcon } from "lucide-react";
 import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import { useNotepad } from "@/components/notes/notepad-provider";
+import { useDeviceState, useNotepad } from "@/components/notes/notepad-provider";
 import { Button } from "@/components/ui/button";
 import { recentNotes } from "@/lib/notebook-tree";
 import { createNoteIndex, notePath, shortPath, type NoteIndex, type SearchResult, type Segment } from "@/lib/search";
@@ -79,8 +79,7 @@ function Palette({
   onOpenNote,
   onNewNote,
 }: Omit<CommandPaletteProps, "open"> & { index: NoteIndex; input: React.RefObject<HTMLInputElement | null> }) {
-  const { store } = useNotepad();
-  const { notes } = useSyncExternalStore(store.subscribe, store.getState, store.getState);
+  const { notes } = useDeviceState();
   const registered = useSyncExternalStore(subscribePaletteActions, getPaletteActions, getPaletteActions);
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);

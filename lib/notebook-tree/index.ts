@@ -13,8 +13,8 @@
  *   what to expand so a given note shows.
  * - `trashItems` lists what is in the Trash: notes deleted on their own and
  *   folders deleted with everything in them, the latest first (`trash.ts`).
- * - `recentNotes`, `breadcrumbOf` and `formatNoteCount` are the small
- *   derivations the shell's labels need.
+ * - `recentNotes`, `placeOf`, `breadcrumbOf` and `formatNoteCount` are the
+ *   small derivations the shell's labels need.
  */
 export { dropProblem, moveDestinations, type DragSource, type DropTarget, type MoveDestination } from "./moves";
 export { trashItems, type TrashFolderInput, type TrashItem, type TrashNoteInput } from "./trash";
@@ -27,6 +27,7 @@ export {
   keysAbove,
   notebookKey,
   notebookName,
+  placeOf,
   recentNotes,
   type NotebookTree,
   type TreeFolder,

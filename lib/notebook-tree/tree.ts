@@ -1,3 +1,5 @@
+import { compareNatural, formatCount } from "@/lib/format";
+
 /** The fields of a note the tree reads; `Note` from the device store satisfies it. */
 export interface TreeNoteInput {
   id: string;
@@ -48,9 +50,8 @@ export type TreeRow =
   | { kind: "folder"; key: string; depth: number; label: string; folder: TreeFolder; expanded: boolean }
   | { kind: "note"; key: string; depth: number; label: string; note: TreeNote };
 
-const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
-const byName = <T extends { name: string }>(a: T, b: T) => collator.compare(a.name, b.name) || a.name.localeCompare(b.name);
-const byTitle = (a: TreeNote, b: TreeNote) => collator.compare(a.title, b.title) || a.title.localeCompare(b.title);
+const byName = <T extends { name: string }>(a: T, b: T) => compareNatural(a.name, b.name) || a.name.localeCompare(b.name);
+const byTitle = (a: TreeNote, b: TreeNote) => compareNatural(a.title, b.title) || a.title.localeCompare(b.title);
 
 export function notebookName(id: string): string {
   return id.slice(id.lastIndexOf("/") + 1);
@@ -168,19 +169,21 @@ export function recentNotes<T extends { title: string; updated: string | null; t
   limit: number,
 ): T[] {
   const edited = Array.from(notes).filter((note): note is T & { updated: string } => note.updated !== null && note.trashed == null);
-  edited.sort((a, b) => (a.updated < b.updated ? 1 : a.updated > b.updated ? -1 : collator.compare(a.title, b.title)));
+  edited.sort((a, b) => (a.updated < b.updated ? 1 : a.updated > b.updated ? -1 : compareNatural(a.title, b.title)));
   return edited.slice(0, limit);
+}
+
+/** Where something is: its notebook's name, then each folder (`my-notes`, `Projects`, `Garden`). */
+export function placeOf({ notebook, folder }: { notebook: string; folder: string }): string[] {
+  return [notebookName(notebook), ...(folder ? folder.split("/") : [])];
 }
 
 /** `my-notes / Projects / Garden / Plan`, one entry per segment. */
 export function breadcrumbOf(note: Pick<TreeNoteInput, "notebook" | "folder" | "title">): string[] {
-  return [notebookName(note.notebook), ...(note.folder ? note.folder.split("/") : []), note.title];
+  return [...placeOf(note), note.title];
 }
-
-const plural = new Intl.PluralRules("en");
-const number = new Intl.NumberFormat("en");
 
 export function formatNoteCount(count: number): string {
   if (count === 0) return "No notes";
-  return `${number.format(count)} ${plural.select(count) === "one" ? "note" : "notes"}`;
+  return formatCount(count, "note");
 }
