@@ -48,15 +48,15 @@ export function trashMessage(
   if (removing) {
     if (dirty.length > 0 || folders.length > 0) return null;
     if (deletions.emptiesTrash) return "Empty Trash";
-    if (deletions.notes.length === 1 && deletions.folders.length === 0) {
-      return `Remove "${titleOfPath(deletions.notes[0].path)}" from Trash`;
-    }
-    const [folder] = deletions.folders;
-    if (deletions.folders.length === 1 && deletions.notes.every((record) => isInFolder(record.path, folder.path))) {
-      return `Remove "${folderName(folder.path)}" from Trash`;
-    }
-    if (deletions.notes.length === 0) return `Remove ${count(deletions.folders.length)} folders from Trash`;
-    return `Remove ${count(deletions.notes.length)} ${deletions.notes.length === 1 ? "note" : "notes"} from Trash`;
+    // Each thing counted once: a folder with everything in it, a note on its own.
+    const folderPaths = deletions.folders.map((record) => record.path);
+    const topFolders = folderPaths.filter((path) => !folderPaths.some((other) => other !== path && isInFolder(path, other)));
+    const looseNotes = deletions.notes.filter((record) => !topFolders.some((path) => isInFolder(record.path, path)));
+    if (looseNotes.length === 1 && topFolders.length === 0) return `Remove "${titleOfPath(looseNotes[0].path)}" from Trash`;
+    if (topFolders.length === 1 && looseNotes.length === 0) return `Remove "${folderName(topFolders[0])}" from Trash`;
+    if (looseNotes.length === 0) return `Remove ${count(topFolders.length)} folders from Trash`;
+    if (topFolders.length === 0) return `Remove ${count(looseNotes.length)} ${looseNotes.length === 1 ? "note" : "notes"} from Trash`;
+    return `Remove ${count(looseNotes.length + topFolders.length)} items from Trash`;
   }
 
   if (moves.length === 1) {

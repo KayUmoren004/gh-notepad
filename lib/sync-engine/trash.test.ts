@@ -224,7 +224,8 @@ describe("the Trash in the notebook", () => {
 
     const commits = world.github.commits(member, notebook);
     expect(commits).toHaveLength(commitsBefore + 2);
-    expect(commits[0].message).toBe("Remove 1 note from Trash");
+    // A note and a folder went: the message counts both.
+    expect(commits[0].message).toBe("Remove 2 items from Trash");
     expect(sortedFiles(commits[0].files)).toEqual(["removed .trash/Ideas/.gitkeep", "removed .trash/Old.md"]);
     expect(notePaths(laptop)).toEqual([".trash/Recent.md", "Kept.md"]);
     expect(folderPaths(laptop)).toEqual([]);
@@ -242,6 +243,35 @@ describe("the Trash in the notebook", () => {
     await phone.sync();
     expect(world.github.commits(member, notebook)[0].message).toBe("Empty Trash");
     expect(Object.keys(world.github.files(member, notebook)).sort()).toEqual(["Kept.md", "README.md"]);
+  });
+
+  it("deletes a trashed folder for good in one commit named after it, nested folders and all", async () => {
+    const world = createWorld();
+    const laptop = await world.signIn(member);
+    const personal = laptop.store.personalNotebook;
+    noteAt(laptop, "Garden", "Plan");
+    laptop.store.createFolder(personal, "Garden", "Tools");
+    noteAt(laptop, "", "Kept");
+    const loose = noteAt(laptop, "", "Loose");
+    await laptop.sync();
+    laptop.store.trashFolder(personal, "Garden");
+    // Something else stays in the Trash, so this isn't emptying it.
+    laptop.store.trashNote(loose);
+    await laptop.sync();
+    const commitsBefore = world.github.commits(member, notebook).length;
+
+    laptop.store.deleteFolderForever(personal, ".trash/Garden");
+    await laptop.sync();
+
+    const commits = world.github.commits(member, notebook);
+    expect(commits).toHaveLength(commitsBefore + 1);
+    expect(commits[0].message).toBe('Remove "Garden" from Trash');
+    expect(sortedFiles(commits[0].files)).toEqual([
+      "removed .trash/Garden/.gitkeep",
+      "removed .trash/Garden/Plan.md",
+      "removed .trash/Garden/Tools/.gitkeep",
+    ]);
+    expect(Object.keys(world.github.files(member, notebook)).sort()).toEqual([".trash/Loose.md", "Kept.md", "README.md"]);
   });
 
   it("names a push of several trashed or restored notes", async () => {
