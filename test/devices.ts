@@ -74,15 +74,21 @@ export interface WorldOptions {
   env?: Record<string, string>;
   /** The share store the routes publish to; a fresh memory store by default. */
   shareStore?: ShareStore;
+  /** The OAuth App issues expiring access tokens (8 h) with refresh tokens, instead of long-lived ones. */
+  expiringTokens?: boolean;
+  /** The clock GitHub and the app's server share (token expiry), in epoch milliseconds; the real one by default. */
+  now?: () => number;
 }
 
 export function createWorld({
   members = ["octo-member"],
   env: overrides = {},
   shareStore = createMemoryShareStore(),
+  expiringTokens = false,
+  now,
 }: WorldOptions = {}): World {
-  const github = createFakeGitHub();
-  const app = github.addOAuthApp({ callbackUrl: `${appUrl}/api/auth/callback` });
+  const github = createFakeGitHub({ now });
+  const app = github.addOAuthApp({ callbackUrl: `${appUrl}/api/auth/callback`, expiringTokens });
   for (const login of members) github.addUser({ login });
 
   const holds: { matches: (request: Request) => boolean; reached: () => void; released: Promise<void> }[] = [];
@@ -106,9 +112,9 @@ export function createWorld({
     ALLOWED_GITHUB_USERS: members.join(","),
     ...overrides,
   };
-  const auth = authFromEnv(env, { fetch: toGitHub });
-  const notebookApi = notebookApiFromEnv(env, { fetch: toGitHub, shareStore });
-  const sharedNotebooksApi = sharedNotebooksApiFromEnv(env, { fetch: toGitHub });
+  const auth = authFromEnv(env, { fetch: toGitHub, now });
+  const notebookApi = notebookApiFromEnv(env, { fetch: toGitHub, now, shareStore });
+  const sharedNotebooksApi = sharedNotebooksApiFromEnv(env, { fetch: toGitHub, now });
   /** Routes a request the way `app/api/` does: shared-notebook routes to their API, every other notebook route to the notebook API. */
   const api = {
     handle: (request: NextRequest) => {
@@ -143,7 +149,10 @@ export function createWorld({
           headers,
           body: init?.body ?? undefined,
         });
-        return api.handle(request);
+        // The browser keeps whatever cookie the app sets: a session renewed with a refreshed token.
+        const response = await api.handle(request);
+        jar.store(response);
+        return response;
       },
     });
     // The device's clock is the engine's, when a test drives one: what it stamps on notes agrees with when sync runs.

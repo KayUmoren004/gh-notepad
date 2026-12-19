@@ -90,7 +90,7 @@ export interface SharedNotebooksApiOptions {
 /** The shared-notebook routes configured from the environment, like `authFromEnv`. */
 export function sharedNotebooksApiFromEnv(
   env: Record<string, string | undefined> = process.env,
-  dependencies: { fetch?: typeof fetch } = {},
+  dependencies: { fetch?: typeof fetch; now?: () => number } = {},
 ): SharedNotebooksApi {
   return createSharedNotebooksApi({
     appUrl: new URL(env.NEXT_PUBLIC_APP_URL ?? ""),

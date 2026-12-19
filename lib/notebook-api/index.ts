@@ -75,7 +75,7 @@ export interface NotebookApiOptions {
 /** The notebook routes configured from the environment, like `authFromEnv`. */
 export function notebookApiFromEnv(
   env: Record<string, string | undefined> = process.env,
-  dependencies: { fetch?: typeof fetch; shareStore?: ShareStore } = {},
+  dependencies: { fetch?: typeof fetch; now?: () => number; shareStore?: ShareStore } = {},
 ): NotebookApi {
   return createNotebookApi({
     appUrl: new URL(env.NEXT_PUBLIC_APP_URL ?? ""),

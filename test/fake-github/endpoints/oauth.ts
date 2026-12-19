@@ -9,7 +9,10 @@ import { findUser, randomToken, type FakeOAuthApp, type FakeState } from "../sta
  * - `POST /login/oauth/authorize` is that chooser's form: it approves as the
  *   chosen login (or denies) and redirects to `redirect_uri` with `code` and `state`.
  * - `POST /login/oauth/access_token` exchanges the code, checking the client
- *   secret, the redirect URI and the PKCE verifier.
+ *   secret, the redirect URI and the PKCE verifier; with
+ *   `grant_type=refresh_token` it trades a refresh token for a new access and
+ *   refresh token pair, spending the old refresh token
+ *   (https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/refreshing-user-access-tokens).
  */
 
 const CODE_LIFETIME_MS = 10 * 60 * 1000;
@@ -154,6 +157,7 @@ const tokenErrors = {
   incorrect_client_credentials: "The client_id and/or client_secret passed are incorrect.",
   redirect_uri_mismatch: "The redirect_uri MUST match the registered callback URL for this application.",
   bad_verification_code: "The code passed is incorrect or expired.",
+  bad_refresh_token: "The refresh token passed is incorrect or expired.",
 } as const;
 
 function tokenError(request: Request, error: keyof typeof tokenErrors): Response {
@@ -216,6 +220,16 @@ export const oauthRoutes: FakeRoute[] = [
         return tokenError(request, "incorrect_client_credentials");
       }
 
+      if (params.get("grant_type") === "refresh_token") {
+        const refresh = state.refreshTokens.get(params.get("refresh_token") ?? "");
+        if (!refresh || refresh.clientId !== app.clientId || refresh.expiresAt <= state.now()) {
+          return tokenError(request, "bad_refresh_token");
+        }
+        // Each refresh token works once.
+        state.refreshTokens.delete(refresh.token);
+        return expiringGrant(request, state, app, refresh.login, refresh.scopes);
+      }
+
       // A code is spent by the first attempt to use it, successful or not.
       const code = state.authorizationCodes.get(params.get("code") ?? "");
       if (code) state.authorizationCodes.delete(code.code);
@@ -240,31 +254,30 @@ export const oauthRoutes: FakeRoute[] = [
         return tokenReply(request, { access_token: token, token_type: "bearer", scope: scopes.join(",") });
       }
 
-      const now = state.now();
-      const token = randomToken("ghu_");
-      const refreshToken = randomToken("ghr_", 76);
-      state.accessTokens.set(token, {
-        token,
-        login: code.login,
-        clientId: app.clientId,
-        scopes,
-        expiresAt: now + ACCESS_TOKEN_LIFETIME_S * 1000,
-      });
-      state.refreshTokens.set(refreshToken, {
-        token: refreshToken,
-        login: code.login,
-        clientId: app.clientId,
-        scopes,
-        expiresAt: now + REFRESH_TOKEN_LIFETIME_S * 1000,
-      });
-      return tokenReply(request, {
-        access_token: token,
-        expires_in: ACCESS_TOKEN_LIFETIME_S,
-        refresh_token: refreshToken,
-        refresh_token_expires_in: REFRESH_TOKEN_LIFETIME_S,
-        token_type: "bearer",
-        scope: scopes.join(","),
-      });
+      return expiringGrant(request, state, app, code.login, scopes);
     },
   },
 ];
+
+/** Issues an expiring access token (8 h) and a refresh token (6 months) for `login`. */
+function expiringGrant(request: Request, state: FakeState, app: FakeOAuthApp, login: string, scopes: string[]): Response {
+  const now = state.now();
+  const token = randomToken("ghu_");
+  const refreshToken = randomToken("ghr_", 76);
+  state.accessTokens.set(token, { token, login, clientId: app.clientId, scopes, expiresAt: now + ACCESS_TOKEN_LIFETIME_S * 1000 });
+  state.refreshTokens.set(refreshToken, {
+    token: refreshToken,
+    login,
+    clientId: app.clientId,
+    scopes,
+    expiresAt: now + REFRESH_TOKEN_LIFETIME_S * 1000,
+  });
+  return tokenReply(request, {
+    access_token: token,
+    expires_in: ACCESS_TOKEN_LIFETIME_S,
+    refresh_token: refreshToken,
+    refresh_token_expires_in: REFRESH_TOKEN_LIFETIME_S,
+    token_type: "bearer",
+    scope: scopes.join(","),
+  });
+}
