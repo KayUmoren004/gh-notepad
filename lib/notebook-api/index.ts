@@ -25,6 +25,8 @@ import { isShareId, publishShare, revokeShare, shareUrl } from "@/lib/share";
 import { shareStoreFromEnv, type ShareStore } from "@/lib/share-store";
 import {
   BLOBS_PER_REQUEST,
+  MAX_CHANGES_PER_COMMIT,
+  MAX_COMMIT_MESSAGE,
   type ApiErrorCode,
   type AttachmentBlobResponse,
   type BlobsResponse,
@@ -86,7 +88,6 @@ export function notebookApiFromEnv(
   });
 }
 
-const MAX_CHANGES = 1000;
 const MAX_FILE_CHARS = 1_000_000;
 const OWNER = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
 const REPO = /^[A-Za-z0-9._-]{1,100}$/;
@@ -103,8 +104,8 @@ function isBranch(branch: string): boolean {
 }
 
 function readChanges(value: unknown): FileChange[] {
-  if (!Array.isArray(value) || value.length === 0 || value.length > MAX_CHANGES) {
-    throw invalid(`A commit holds 1 to ${MAX_CHANGES} changes`);
+  if (!Array.isArray(value) || value.length === 0 || value.length > MAX_CHANGES_PER_COMMIT) {
+    throw invalid(`A commit holds 1 to ${MAX_CHANGES_PER_COMMIT} changes`);
   }
   const seen = new Set<string>();
   return value.map((item: unknown) => {
@@ -272,7 +273,7 @@ export function createNotebookApi({
       const base = typeof body.base === "string" ? body.base : "";
       const message = typeof body.message === "string" ? body.message.trim() : "";
       if (!SHA.test(base)) throw invalid("Invalid base commit");
-      if (!message || message.length > 1000) throw invalid("A commit needs a message");
+      if (!message || message.length > MAX_COMMIT_MESSAGE) throw invalid("A commit needs a message");
       const outcome = await gitHub.commitChanges(notebook, { base, message, changes: readChanges(body.changes) });
       if (outcome.status === "branch-moved") {
         throw new ApiFailure(409, "branch_moved", "The notebook changed since the device last pulled");

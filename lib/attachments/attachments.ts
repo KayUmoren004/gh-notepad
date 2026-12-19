@@ -1,4 +1,4 @@
-import { routes } from "@/lib/remote/contract";
+import { routes } from "@/lib/remote";
 
 /** The image types a note may attach, with the extension each is stored under. */
 const IMAGE_TYPES: ReadonlyMap<string, string> = new Map([

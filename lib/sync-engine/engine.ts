@@ -10,7 +10,7 @@ import {
   purgeTime,
   titleOfPath,
 } from "@/lib/notebook-format";
-import { RemoteError, type NotebookRef, type Remote, type RemoteFile } from "@/lib/remote";
+import { MAX_CHANGES_PER_COMMIT, RemoteError, type NotebookRef, type Remote, type RemoteFile } from "@/lib/remote";
 import { attachmentUnits, stageAttachments, withAttachments } from "./attachments";
 import { batchMessage, planBatches } from "./batches";
 import { reconcileFolders } from "./folders";
@@ -127,7 +127,7 @@ export function createSyncEngine({
   maxWaitMs = 20_000,
   pollMs = 30_000,
   listNotebooksMs = 5 * 60_000,
-  maxChangesPerCommit = 1000,
+  maxChangesPerCommit = MAX_CHANGES_PER_COMMIT,
 }: SyncEngineOptions): SyncEngine {
   const listeners = new Set<() => void>();
   // Share links: notes that land with a share id get their published copies replaced after the push, and shared

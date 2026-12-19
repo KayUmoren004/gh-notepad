@@ -130,6 +130,12 @@ export interface ApiErrorBody {
 /** Blob SHAs per `blobs` request, keeping each response well under hosting body limits. */
 export const BLOBS_PER_REQUEST = 50;
 
+/** Changes one `commits` request may carry; the sync engine splits a larger push into several commits. */
+export const MAX_CHANGES_PER_COMMIT = 1000;
+
+/** The longest commit message, in characters, a `commits` request may carry. */
+export const MAX_COMMIT_MESSAGE = 1000;
+
 export const routes = {
   personalNotebook: "/api/notebooks/personal",
   notebook: ({ owner, repo }: { owner: string; repo: string }) =>

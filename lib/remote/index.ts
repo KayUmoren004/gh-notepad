@@ -39,4 +39,4 @@ export type {
   RemoteVersion,
   VersionsResponse,
 } from "./contract";
-export { BLOBS_PER_REQUEST } from "./contract";
+export { BLOBS_PER_REQUEST, MAX_CHANGES_PER_COMMIT, MAX_COMMIT_MESSAGE, routes } from "./contract";
