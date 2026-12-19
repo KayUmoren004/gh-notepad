@@ -85,6 +85,22 @@ export interface FolderRow {
   deleted?: true;
 }
 
+/**
+ * A conflict notice: a note that changed on this device and in its notebook in
+ * ways that couldn't be merged, kept until the member dismisses it.
+ */
+export interface ConflictRow {
+  /** The conflict copy, holding the notebook's version. */
+  copyId: string;
+  notebook: string;
+  /** The note, which kept the device's version. */
+  noteId: string;
+  /** The note's title when the conflict was found. */
+  title: string;
+  /** Counts up as notices are kept, so they list oldest first. */
+  order: number;
+}
+
 export interface DatabaseOptions {
   indexedDB?: IDBFactory;
   IDBKeyRange?: typeof IDBKeyRange;
@@ -103,6 +119,7 @@ export class NotepadDatabase extends Dexie {
   histories!: Table<HistoryRow, [string, string]>;
   versions!: Table<VersionRow, [string, string, string]>;
   folders!: Table<FolderRow, [string, string]>;
+  conflicts!: Table<ConflictRow, string>;
 
   constructor(accountId: number, options: DatabaseOptions = {}) {
     super(databaseName(accountId), options);
@@ -122,6 +139,15 @@ export class NotepadDatabase extends Dexie {
       histories: "[notebook+path]",
       versions: "[notebook+commit+path]",
       folders: "[notebook+path], notebook",
+    });
+    this.version(5).stores({
+      notes: "key, notebook",
+      notebooks: "id",
+      attachments: "[notebook+path], notebook",
+      histories: "[notebook+path]",
+      versions: "[notebook+commit+path]",
+      folders: "[notebook+path], notebook",
+      conflicts: "copyId, notebook",
     });
   }
 }

@@ -26,6 +26,7 @@ import {
   NotepadDatabase,
   type AgreedVersion,
   type AttachmentRow,
+  type ConflictRow,
   type DatabaseOptions,
   type FolderRow,
   type NoteRow,
@@ -183,6 +184,20 @@ export interface PendingAttachment {
 }
 
 /** The sync engine's side of the store. The UI never calls these. */
+/**
+ * A note that changed on this device and in its notebook in ways that
+ * couldn't be merged. The note kept the device's version; the notebook's is
+ * in a conflict copy beside it, for the member to look at.
+ */
+export interface Conflict {
+  notebook: string;
+  noteId: string;
+  /** The conflict copy. */
+  copyId: string;
+  /** The note's title when the conflict was found. */
+  title: string;
+}
+
 export interface SyncLedger {
   notebook: (id: string) => Notebook | undefined;
   /** Records where a notebook lives on GitHub, once it has been found or created. */
@@ -236,6 +251,13 @@ export interface SyncLedger {
   failAttachment: (notebook: string, path: string, reason: string) => void;
   /** Records that a commit added these attachments to the notebook. The device keeps its copies for showing them offline. */
   applyAttachmentPush: (notebook: string, paths: readonly string[]) => void;
+
+  /** Conflict notices kept on the device until dismissed, oldest first; the same array until they change. */
+  conflicts: () => readonly Conflict[];
+  /** Keeps notices for conflicts a pull just found. */
+  addConflicts: (conflicts: readonly Conflict[]) => void;
+  /** Drops a notice (the conflict copy stays); `false` when there was none for `copyId`. */
+  dismissConflict: (copyId: string) => boolean;
 }
 
 export interface DeviceStore {
@@ -381,11 +403,12 @@ export async function openDeviceStore(options: DeviceStoreOptions): Promise<Devi
 
   const db = new NotepadDatabase(account.id, options);
   await db.open();
-  const [noteRows, notebookRows, attachmentRows, folderRows] = await Promise.all([
+  const [noteRows, notebookRows, attachmentRows, folderRows, conflictRows] = await Promise.all([
     db.notes.toArray(),
     db.notebooks.toArray(),
     db.attachments.toArray(),
     db.folders.toArray(),
+    db.conflicts.toArray(),
   ]);
 
   const entries = new Map<string, Entry>();
@@ -393,6 +416,11 @@ export async function openDeviceStore(options: DeviceStoreOptions): Promise<Devi
   const notebooks = new Map<string, NotebookRow>(notebookRows.map((row) => [row.id, row]));
   const attachments = new Map<string, AttachmentRow>(attachmentRows.map((row) => [attachmentKey(row), row]));
   const folders = new Map<string, FolderRow>(folderRows.map((row) => [pathKey(row), row]));
+  /** Conflict notices by copy id, oldest first. */
+  const conflicts = new Map<string, ConflictRow>(
+    conflictRows.sort((a, b) => a.order - b.order).map((row) => [row.copyId, row]),
+  );
+  let conflictViews: readonly Conflict[] = conflictList();
   /** Folders renamed or moved since the last push, by notebook; only for naming that push. */
   const folderMoves = new Map<string, FolderMove[]>();
   /** Object URLs made for showing device copies, revoked when the store closes. */
@@ -416,8 +444,23 @@ export async function openDeviceStore(options: DeviceStoreOptions): Promise<Devi
   const pendingFolders = new Set<string>();
   /** `[notebook, path]` keys of folder rows to delete: a renamed folder's row moves to a new key. */
   const removedFolders = new Map<string, [string, string]>();
+  const pendingConflicts = new Set<string>();
+  const removedConflicts = new Set<string>();
   let timer: ReturnType<typeof setTimeout> | undefined;
   let writing: Promise<void> = Promise.resolve();
+
+  function conflictList(): Conflict[] {
+    return [...conflicts.values()].map(({ notebook, noteId, copyId, title }) => ({ notebook, noteId, copyId, title }));
+  }
+
+  function dropConflicts(copyIds: Iterable<string>) {
+    for (const copyId of copyIds) {
+      conflicts.delete(copyId);
+      pendingConflicts.delete(copyId);
+      removedConflicts.add(copyId);
+    }
+    conflictViews = conflictList();
+  }
 
   function folderViews(): Map<string, Folder> {
     return new Map(
@@ -489,6 +532,11 @@ export async function openDeviceStore(options: DeviceStoreOptions): Promise<Devi
       return row ? [{ ...row }] : [];
     });
     const unkept = [...removedFolders];
+    const notices = [...pendingConflicts].flatMap((copyId) => {
+      const row = conflicts.get(copyId);
+      return row ? [{ ...row }] : [];
+    });
+    const dismissed = [...removedConflicts];
     pendingNotes.clear();
     removedNotes.clear();
     pendingNotebooks.clear();
@@ -497,12 +545,16 @@ export async function openDeviceStore(options: DeviceStoreOptions): Promise<Devi
     removedAttachmentRows.clear();
     pendingFolders.clear();
     removedFolders.clear();
-    const nothing = [notes, removed, books, forgotten, images, removedImages, kept, unkept].every((list) => list.length === 0);
+    pendingConflicts.clear();
+    removedConflicts.clear();
+    const nothing = [notes, removed, books, forgotten, images, removedImages, kept, unkept, notices, dismissed].every(
+      (list) => list.length === 0,
+    );
     if (nothing) return writing;
 
     writing = writing.then(async () => {
       try {
-        await db.transaction("rw", db.notes, db.notebooks, db.attachments, db.folders, async () => {
+        await db.transaction("rw", [db.notes, db.notebooks, db.attachments, db.folders, db.conflicts], async () => {
           if (notes.length > 0) await db.notes.bulkPut(notes);
           if (removed.length > 0) await db.notes.bulkDelete(removed);
           if (books.length > 0) await db.notebooks.bulkPut(books);
@@ -511,6 +563,8 @@ export async function openDeviceStore(options: DeviceStoreOptions): Promise<Devi
           if (removedImages.length > 0) await db.attachments.bulkDelete(removedImages.map(([, key]) => key));
           if (unkept.length > 0) await db.folders.bulkDelete(unkept.map(([, key]) => key));
           if (kept.length > 0) await db.folders.bulkPut(kept);
+          if (notices.length > 0) await db.conflicts.bulkPut(notices);
+          if (dismissed.length > 0) await db.conflicts.bulkDelete(dismissed);
         });
       } catch (error) {
         // Keep everything pending and try again; nothing in memory is lost.
@@ -522,6 +576,8 @@ export async function openDeviceStore(options: DeviceStoreOptions): Promise<Devi
         for (const [key, id] of removedImages) removedAttachmentRows.set(key, id);
         for (const row of kept) pendingFolders.add(pathKey(row));
         for (const [key, value] of unkept) removedFolders.set(key, value);
+        for (const row of notices) if (!removedConflicts.has(row.copyId)) pendingConflicts.add(row.copyId);
+        for (const copyId of dismissed) if (!pendingConflicts.has(copyId)) removedConflicts.add(copyId);
         schedule();
         console.error("Saving to this device failed; retrying", error);
         return;
@@ -839,6 +895,27 @@ export async function openDeviceStore(options: DeviceStoreOptions): Promise<Devi
       }
       schedule();
     },
+
+    conflicts: () => conflictViews,
+
+    addConflicts: (found) => {
+      if (found.length === 0) return;
+      let order = Math.max(0, ...[...conflicts.values()].map((row) => row.order));
+      for (const { notebook, noteId, copyId, title } of found) {
+        conflicts.set(copyId, { notebook, noteId, copyId, title, order: ++order });
+        removedConflicts.delete(copyId);
+        pendingConflicts.add(copyId);
+      }
+      conflictViews = conflictList();
+      schedule();
+    },
+
+    dismissConflict: (copyId) => {
+      if (!conflicts.has(copyId)) return false;
+      dropConflicts([copyId]);
+      schedule();
+      return true;
+    },
   };
 
   function setHead(notebook: string, head: string) {
@@ -1084,6 +1161,7 @@ export async function openDeviceStore(options: DeviceStoreOptions): Promise<Devi
       }
       if (notebooks.delete(id)) removedNotebooks.add(id);
       pendingNotebooks.delete(id);
+      dropConflicts([...conflicts.values()].filter((row) => row.notebook === id).map((row) => row.copyId));
       publish(keys, 0, { notebooksChanged: true });
       schedule();
     },

@@ -1,4 +1,4 @@
-import { notebookId, type DeviceStore } from "@/lib/device-store";
+import { notebookId, type Conflict, type DeviceStore } from "@/lib/device-store";
 import {
   fallbackNoteId,
   folderOfKeepPath,
@@ -35,19 +35,7 @@ export type SyncStatus =
   /** The last sync failed; it is retried automatically at `retryAt`. */
   | { state: "failed"; message: string; retryAt: number | null };
 
-/**
- * A note that changed on this device and in its notebook in ways that
- * couldn't be merged. The note kept the device's version; the notebook's is
- * in a conflict copy beside it, for the member to look at.
- */
-export interface Conflict {
-  notebook: string;
-  noteId: string;
-  /** The conflict copy. */
-  copyId: string;
-  /** The note's title when the conflict was found. */
-  title: string;
-}
+export type { Conflict } from "@/lib/device-store";
 
 /** Time, injectable so tests can drive the triggers. */
 export interface Timers {
@@ -81,9 +69,9 @@ export interface SyncEngine {
    */
   getMigrationReport: () => MigrationReport | null;
   /**
-   * Conflicts found since the app opened, oldest first, until the member
-   * dismisses them (the conflict copies themselves stay). Changes are
-   * announced through `subscribe`.
+   * Conflicts found on this device, oldest first, until the member dismisses
+   * them (the conflict copies themselves stay); kept on the device, so they
+   * outlast a reload. Changes are announced through `subscribe`.
    */
   getConflicts: () => readonly Conflict[];
   dismissConflict: (copyId: string) => void;
@@ -144,7 +132,6 @@ export function createSyncEngine({
   /** v1 conversions found by a pull, waiting for the push that commits them, by notebook. */
   const migrations = new Map<string, PendingMigration>();
   let migrated: MigrationReport | null = null;
-  let conflicts: readonly Conflict[] = [];
 
   let idleTimer: unknown;
   let firstPendingEdit: number | null = null;
@@ -342,15 +329,14 @@ export function createSyncEngine({
       folderChanges,
     );
     if (found.length > 0) {
-      conflicts = [
-        ...conflicts,
-        ...found.map(({ noteId, copyId }) => ({
+      store.sync.addConflicts(
+        found.map(({ noteId, copyId }): Conflict => ({
           notebook: id,
           noteId,
           copyId,
           title: titleOfPath(store.note(noteId)?.path ?? ""),
         })),
-      ];
+      );
       // The status change that ends this sync announces them too; this covers listeners that read conflicts alone.
       notify();
     }
@@ -466,11 +452,9 @@ export function createSyncEngine({
   return {
     getStatus: () => status,
     getMigrationReport: () => migrated,
-    getConflicts: () => conflicts,
+    getConflicts: () => store.sync.conflicts(),
     dismissConflict: (copyId) => {
-      if (!conflicts.some((conflict) => conflict.copyId === copyId)) return;
-      conflicts = conflicts.filter((conflict) => conflict.copyId !== copyId);
-      notify();
+      if (store.sync.dismissConflict(copyId)) notify();
     },
     subscribe: (listener) => {
       listeners.add(listener);

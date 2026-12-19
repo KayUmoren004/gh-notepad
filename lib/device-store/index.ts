@@ -40,6 +40,7 @@ export {
   notebookId,
   personalNotebookId,
   type Account,
+  type Conflict,
   type AgreedVersion,
   type DeviceState,
   type DeviceStore,

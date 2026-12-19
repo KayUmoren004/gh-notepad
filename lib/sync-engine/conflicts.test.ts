@@ -99,6 +99,24 @@ describe("a note changed on two devices", () => {
     expect(phone.engine.getConflicts()).toEqual([]);
   });
 
+  it("a conflict notice survives reopening the app, and a dismissed one stays dismissed", async () => {
+    const world = createWorld();
+    const { laptop, phone, id } = await sharedNote(world, "Plan");
+    laptop.store.editBody(id, "Alpha, from the laptop\n\nBravo\n\nCharlie\n");
+    phone.store.editBody(id, "Alpha, from the phone\n\nBravo\n\nCharlie\n");
+    await laptop.sync();
+    await phone.sync();
+    const [conflict] = phone.engine.getConflicts();
+    expect(conflict).toMatchObject({ noteId: id, title: "Plan" });
+
+    const reopened = await phone.reopen();
+    expect(reopened.engine.getConflicts()).toEqual([conflict]);
+
+    reopened.engine.dismissConflict(conflict.copyId);
+    const again = await reopened.reopen();
+    expect(again.engine.getConflicts()).toEqual([]);
+  });
+
   it("a push that races another device's push succeeds after a retry, losing neither change", async () => {
     const world = createWorld();
     const { laptop, phone, id } = await sharedNote(world, "Plan");
