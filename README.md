@@ -47,7 +47,7 @@ npm run test:e2e   # Playwright: builds the app and starts it next to the fake G
 
 CI runs all four on every push (`.github/workflows/ci.yml`). Before the first local Playwright run, install its browser with `npx playwright install chromium`. Locally Playwright reuses an app or fake GitHub already listening on ports 3100 and 4010; stop them, or choose other ports with `E2E_APP_PORT` and `E2E_FAKE_GITHUB_PORT`, to test a fresh build. Run one spec or one viewport with e.g. `npx playwright test e2e/sync.spec.ts --project=phone` (the projects are `desktop` and `phone`).
 
-Next.js 16.4.4 sometimes stops `next dev`, `next build` or the Playwright run with `SecurityFatalError: Your version of Next.js is affected by a known security vulnerability … Retry the same command to continue`; running the command again works. See the open item in the release checklist.
+If a security advisory is published for the installed Next.js version, `next dev`, `next build` and the Playwright run stop with `SecurityFatalError: Your version of Next.js is affected by a known security vulnerability … Retry the same command to continue`; running the command again works, and the fix is a Next.js upgrade.
 
 ## Installable app
 

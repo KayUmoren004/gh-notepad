@@ -57,8 +57,8 @@ Everything that touches GitHub is tested against **the fake GitHub** (`test/fake
 
 Gotchas:
 
-- `next dev` and `next build` may append a generated block to `AGENTS.md`. Restore the file (`git checkout AGENTS.md`) before committing.
-- Next.js 16.4.4 sometimes exits with `SecurityFatalError: Your version of Next.js is affected by a known security vulnerability` on `next dev`, `next build` or Playwright's web server. Run the same command again; the upgrade itself is the owner's decision (open item in `docs/release-checklist.md`).
+- `next dev` appends generated blocks (`nextjs-agent-rules`, `nextjs-agent-upgrade`) to `AGENTS.md` every time it starts. Restore the file (`git checkout AGENTS.md`) before committing.
+- When the installed Next.js has a known advisory, `next dev`, `next build` and Playwright's web server exit with `SecurityFatalError: Your version of Next.js is affected by a known security vulnerability` (16.4.4 did; 16.5.3 has none as of 2026-12-19). Run the same command again; upgrading Next.js is the owner's decision.
 
 ## Codebase conventions
 
