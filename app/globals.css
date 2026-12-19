@@ -117,8 +117,9 @@
 /* ---------------------------------------------------------------- Color */
 
 /*
- * Warm grays with soft contrast: no pure black or white. `--background` is also
- * the `themeColor` in app/layout.tsx; change both together.
+ * Warm grays with soft contrast: no pure black or white. What can't read these
+ * (the theme color, the manifest, the link-preview image) takes the same values
+ * from app/theme-colors.ts; change both together.
  */
 :root {
   --background: #191817;

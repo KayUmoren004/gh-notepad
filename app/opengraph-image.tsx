@@ -1,11 +1,11 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { ImageResponse } from "next/og";
+import { themeColors } from "./theme-colors";
 
 /*
  * The link-preview image for every page, rendered once at build time. Image
- * rendering can't read CSS variables, so the colors repeat the tokens in
- * app/globals.css.
+ * rendering can't read CSS variables, so the colors come from app/theme-colors.ts.
  */
 
 export const alt =
@@ -13,15 +13,7 @@ export const alt =
 export const size = { width: 1200, height: 630 };
 export const contentType = "image/png";
 
-const color = {
-  background: "#191817",
-  foreground: "#e7e4df",
-  card: "#1f1e1c",
-  muted: "#2a2826",
-  mutedForeground: "#9d9890",
-  border: "#2f2d2a",
-  input: "#3a3733",
-};
+const color = themeColors;
 
 export default async function OpenGraphImage() {
   const fonts = join(process.cwd(), "node_modules/geist/dist/fonts/geist-sans");
