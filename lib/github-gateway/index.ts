@@ -1,5 +1,5 @@
 import "server-only";
-import { apiCaller, errorMessage, GitHubError, record, text } from "./http";
+import { apiCaller, asRecord, errorMessage, GitHubError, nonEmptyString } from "./http";
 import { memberGitHub, type MemberGitHub } from "./notebooks";
 import { sharedNotebooksGitHub, type SharedNotebooksGitHub } from "./shared-notebooks";
 
@@ -121,18 +121,18 @@ export function createGitHubGateway(options: GitHubGatewayOptions): GitHubGatewa
     if (!response.ok) throw new GitHubError(await errorMessage(response), response.status);
 
     // GitHub reports OAuth errors with a 200 and an `error` field.
-    const body = record(await response.json());
+    const body = asRecord(await response.json());
     if (typeof body.error === "string") {
-      throw new GitHubError(text(body.error_description) ?? body.error, 400, body.error);
+      throw new GitHubError(nonEmptyString(body.error_description) ?? body.error, 400, body.error);
     }
-    const accessToken = text(body.access_token);
+    const accessToken = nonEmptyString(body.access_token);
     if (!accessToken) throw new GitHubError("GitHub returned no access token", 502);
 
     const issued = now();
     return {
       accessToken,
-      scopes: (text(body.scope) ?? "").split(",").filter(Boolean),
-      refreshToken: text(body.refresh_token),
+      scopes: (nonEmptyString(body.scope) ?? "").split(",").filter(Boolean),
+      refreshToken: nonEmptyString(body.refresh_token),
       accessTokenExpiresAt: expiresAt(body.expires_in, issued),
       refreshTokenExpiresAt: expiresAt(body.refresh_token_expires_in, issued),
     };
@@ -158,10 +158,10 @@ export function createGitHubGateway(options: GitHubGatewayOptions): GitHubGatewa
     refreshGrant: (refreshToken) => requestGrant({ grant_type: "refresh_token", refresh_token: refreshToken }),
 
     getAuthenticatedUser: async (accessToken) => {
-      const body = record(await (await apiCaller(send, apiBase, accessToken)("/user")).json());
-      const login = text(body.login);
+      const body = asRecord(await (await apiCaller(send, apiBase, accessToken)("/user")).json());
+      const login = nonEmptyString(body.login);
       if (!login || typeof body.id !== "number") throw new GitHubError("Unexpected /user response", 502);
-      return { login, id: body.id, name: text(body.name) ?? null, avatarUrl: text(body.avatar_url) ?? "" };
+      return { login, id: body.id, name: nonEmptyString(body.name) ?? null, avatarUrl: nonEmptyString(body.avatar_url) ?? "" };
     },
 
     forMember: ({ login, accessToken }) => {

@@ -1,7 +1,7 @@
 import "server-only";
 import { isPersonalNotebook, sameLogin, type NotebookRepository } from "@/lib/notebook-format";
 import type { Collaborator, NotebookInvitation, RemoteNotebook as Notebook } from "@/lib/remote";
-import { GitHubError, record, text, type ApiCall } from "./http";
+import { asRecord, GitHubError, nonEmptyString, type ApiCall } from "./http";
 
 /**
  * The GitHub side of shared notebooks (ADR 0004, research §6): creating them,
@@ -65,13 +65,13 @@ function nextLink(response: Response): string | undefined {
 }
 
 function invitationFrom(value: unknown): NotebookInvitation {
-  const body = record(value);
-  const repository = record(body.repository);
-  const owner = text(record(repository.owner).login);
-  const repo = text(repository.name);
-  const invitee = text(record(body.invitee).login);
-  const inviter = text(record(body.inviter).login);
-  const createdAt = text(body.created_at);
+  const body = asRecord(value);
+  const repository = asRecord(body.repository);
+  const owner = nonEmptyString(asRecord(repository.owner).login);
+  const repo = nonEmptyString(repository.name);
+  const invitee = nonEmptyString(asRecord(body.invitee).login);
+  const inviter = nonEmptyString(asRecord(body.inviter).login);
+  const createdAt = nonEmptyString(body.created_at);
   if (typeof body.id !== "number" || !owner || !repo || !invitee || !inviter || !createdAt) {
     throw new GitHubError("Unexpected repository invitation", 502);
   }
@@ -98,10 +98,10 @@ export function sharedNotebooksGitHub(api: ApiCall, login: string): SharedNotebo
   }
 
   function notebookFrom(value: unknown): Notebook | null {
-    const body = record(value);
-    const owner = text(record(body.owner).login);
-    const repo = text(body.name);
-    const branch = text(body.default_branch);
+    const body = asRecord(value);
+    const owner = nonEmptyString(asRecord(body.owner).login);
+    const repo = nonEmptyString(body.name);
+    const branch = nonEmptyString(body.default_branch);
     if (!owner || !repo || !branch) throw new GitHubError("Unexpected repository response", 502);
     const topics = Array.isArray(body.topics) ? body.topics : [];
     const owned = sameLogin(owner, login);
@@ -145,7 +145,7 @@ export function sharedNotebooksGitHub(api: ApiCall, login: string): SharedNotebo
           method: "POST",
           body: { name, description: SHARED_NOTEBOOK_DESCRIPTION, private: true, auto_init: true },
         });
-        created = record(await response.json());
+        created = asRecord(await response.json());
       } catch (error) {
         // GitHub's 422 doesn't say which rule failed; a repository already there by that name does.
         if (error instanceof GitHubError && error.status === 422 && (await exists(repoPath({ owner: login, repo: name })))) {
@@ -162,11 +162,11 @@ export function sharedNotebooksGitHub(api: ApiCall, login: string): SharedNotebo
     listCollaborators: async (notebook) => {
       const people = await all(`${repoPath(notebook)}/collaborators`);
       return people.map((value) => {
-        const body = record(value);
-        const person = text(body.login);
+        const body = asRecord(value);
+        const person = nonEmptyString(body.login);
         if (!person) throw new GitHubError("Unexpected collaborator", 502);
         const role = sameLogin(person, notebook.owner) ? "owner" : "collaborator";
-        return { login: person, avatarUrl: text(body.avatar_url) ?? "", role };
+        return { login: person, avatarUrl: nonEmptyString(body.avatar_url) ?? "", role };
       });
     },
 

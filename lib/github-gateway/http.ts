@@ -60,17 +60,19 @@ export async function errorFrom(response: Response): Promise<GitHubError> {
   return new GitHubError(message, response.status, "rate_limited", wait);
 }
 
-export function record(value: unknown): Record<string, unknown> {
+/** `value` as an object to read fields from; `{}` for anything that isn't one. */
+export function asRecord(value: unknown): Record<string, unknown> {
   return value !== null && typeof value === "object" ? (value as Record<string, unknown>) : {};
 }
 
-export function text(value: unknown): string | undefined {
+/** `value` when it is a string with something in it; `undefined` for `""` and anything else. */
+export function nonEmptyString(value: unknown): string | undefined {
   return typeof value === "string" && value !== "" ? value : undefined;
 }
 
 export async function errorMessage(response: Response): Promise<string> {
   try {
-    const message = record(await response.json()).message;
+    const message = asRecord(await response.json()).message;
     if (typeof message === "string") return message;
   } catch {
     // Not JSON; fall through to the status text.

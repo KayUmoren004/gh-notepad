@@ -2,7 +2,7 @@ import "server-only";
 import { createHash } from "node:crypto";
 import { PERSONAL_NOTEBOOK, type NotebookRef, type NotebookRepository } from "@/lib/notebook-format";
 import type { FileChange } from "@/lib/remote";
-import { GitHubError, record, text, type ApiCall } from "./http";
+import { asRecord, GitHubError, nonEmptyString, type ApiCall } from "./http";
 
 /** The personal notebook's repository name, in the member's own account (`lib/notebook-format` owns it). */
 export { PERSONAL_NOTEBOOK };
@@ -114,31 +114,31 @@ function nextPage(response: Response): string | null {
 }
 
 function versionOf(entry: Record<string, unknown>, path: string): FileVersion | null {
-  const commit = text(entry.sha);
-  const details = record(entry.commit);
-  const author = record(details.author);
-  const date = text(author.date);
+  const commit = nonEmptyString(entry.sha);
+  const details = asRecord(entry.commit);
+  const author = asRecord(details.author);
+  const date = nonEmptyString(author.date);
   if (!commit || !date) return null;
   return {
     commit,
     path,
     message: typeof details.message === "string" ? details.message : "",
     date,
-    author: text(record(entry.author).login) ?? text(author.name) ?? "",
+    author: nonEmptyString(asRecord(entry.author).login) ?? nonEmptyString(author.name) ?? "",
   };
 }
 
 function locationOf(body: Record<string, unknown>): NotebookRef {
-  const owner = text(record(body.owner).login);
-  const repo = text(body.name);
-  const branch = text(body.default_branch);
+  const owner = nonEmptyString(asRecord(body.owner).login);
+  const repo = nonEmptyString(body.name);
+  const branch = nonEmptyString(body.default_branch);
   if (!owner || !repo || !branch) throw new GitHubError("Unexpected repository response", 502);
   return { owner, repo, branch };
 }
 
 export function memberGitHub(api: ApiCall, login: string): MemberGitHub {
   async function getJson(path: string): Promise<Record<string, unknown>> {
-    return record(await (await api(path)).json());
+    return asRecord(await (await api(path)).json());
   }
 
   return {
@@ -160,7 +160,7 @@ export function memberGitHub(api: ApiCall, login: string): MemberGitHub {
             auto_init: true,
           },
         });
-        return locationOf(record(await response.json()));
+        return locationOf(asRecord(await response.json()));
       } catch (error) {
         // Created meanwhile, by another device signing in at the same moment.
         if (error instanceof GitHubError && error.status === 422) return locationOf(await getJson(path));
@@ -184,10 +184,10 @@ export function memberGitHub(api: ApiCall, login: string): MemberGitHub {
       if (body.truncated === true) {
         throw new GitHubError("This notebook has more files than GitHub lists in one tree", 507);
       }
-      const entries = Array.isArray(body.tree) ? body.tree.map(record) : [];
+      const entries = Array.isArray(body.tree) ? body.tree.map(asRecord) : [];
       return entries.flatMap((entry) => {
-        const path = text(entry.path);
-        const sha = text(entry.sha);
+        const path = nonEmptyString(entry.path);
+        const sha = nonEmptyString(entry.sha);
         return entry.type === "blob" && path && sha ? [{ path, sha }] : [];
       });
     },
@@ -210,11 +210,11 @@ export function memberGitHub(api: ApiCall, login: string): MemberGitHub {
     commitChanges: async (notebook, { base, message, changes }) => {
       const repo = repoPath(notebook);
       const baseCommit = await getJson(`${repo}/git/commits/${segment(base)}`);
-      const baseTree = text(record(baseCommit.tree).sha);
+      const baseTree = nonEmptyString(asRecord(baseCommit.tree).sha);
       if (!baseTree) throw new GitHubError("Unexpected commit response", 502);
 
       // Text goes inline: GitHub writes the blobs itself, saving a request per file.
-      const tree = record(
+      const tree = asRecord(
         await (
           await api(`${repo}/git/trees`, {
             method: "POST",
@@ -231,12 +231,12 @@ export function memberGitHub(api: ApiCall, login: string): MemberGitHub {
           })
         ).json(),
       );
-      const created = record(
+      const created = asRecord(
         await (
           await api(`${repo}/git/commits`, { method: "POST", body: { message, tree: tree.sha, parents: [base] } })
         ).json(),
       );
-      const commit = text(created.sha);
+      const commit = nonEmptyString(created.sha);
       if (!commit) throw new GitHubError("Unexpected commit response", 502);
 
       try {
@@ -265,7 +265,7 @@ export function memberGitHub(api: ApiCall, login: string): MemberGitHub {
         method: "POST",
         body: { content: Buffer.from(bytes).toString("base64"), encoding: "base64" },
       });
-      const sha = text(record(await response.json()).sha);
+      const sha = nonEmptyString(asRecord(await response.json()).sha);
       if (!sha) throw new GitHubError("Unexpected blob response", 502);
       return sha;
     },
@@ -278,8 +278,8 @@ export function memberGitHub(api: ApiCall, login: string): MemberGitHub {
         if (body.truncated === true) {
           throw new GitHubError("This notebook has more files than GitHub lists in one tree", 507);
         }
-        const entries = Array.isArray(body.tree) ? body.tree.map(record) : [];
-        blobSha = text(entries.find((entry) => entry.type === "blob" && entry.path === path)?.sha) ?? null;
+        const entries = Array.isArray(body.tree) ? body.tree.map(asRecord) : [];
+        blobSha = nonEmptyString(entries.find((entry) => entry.type === "blob" && entry.path === path)?.sha) ?? null;
         if (!blobSha) return null;
       }
       let body: Record<string, unknown>;
@@ -308,7 +308,7 @@ export function memberGitHub(api: ApiCall, login: string): MemberGitHub {
           const query = new URLSearchParams({ sha: current.from, path: current.path, per_page: "100", page });
           const response = await api(`${repo}/commits?${query}`);
           const entries: unknown = await response.json();
-          for (const entry of Array.isArray(entries) ? entries.map(record) : []) {
+          for (const entry of Array.isArray(entries) ? entries.map(asRecord) : []) {
             const version = versionOf(entry, current.path);
             if (!version || seen.has(version.commit)) continue;
             seen.add(version.commit);
@@ -321,9 +321,9 @@ export function memberGitHub(api: ApiCall, login: string): MemberGitHub {
         if (!oldest) break;
         // The file's first commit under this path: a rename there says where it was before.
         const detail = await getJson(`${repo}/commits/${segment(oldest)}`);
-        const files = Array.isArray(detail.files) ? detail.files.map(record) : [];
+        const files = Array.isArray(detail.files) ? detail.files.map(asRecord) : [];
         const renamed = files.find((file) => file.filename === current?.path && file.status === "renamed");
-        const previous = renamed && text(renamed.previous_filename);
+        const previous = renamed && nonEmptyString(renamed.previous_filename);
         current = previous ? { path: previous, from: oldest } : null;
       }
       return versions;
