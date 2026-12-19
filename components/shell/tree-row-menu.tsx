@@ -23,12 +23,20 @@ export interface RowMenuProps {
 /**
  * Opens the menu for the row holding `element` from its "…": the same path a
  * right click takes, so the menu behaves the same whichever way it was asked
- * for. The point is the button's corner, so the menu hangs off it.
+ * for. The point is the button's corner, so the menu hangs off it. Asked
+ * for from the keyboard (`instant`), the menu appears without animation.
  */
-export function openRowMenuFrom(element: HTMLElement) {
+export function openRowMenuFrom(element: HTMLElement, { instant = false } = {}) {
   const box = element.getBoundingClientRect();
   element.dispatchEvent(
-    new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: box.right - 2, clientY: box.bottom - 2 }),
+    new MouseEvent("contextmenu", {
+      bubbles: true,
+      cancelable: true,
+      clientX: box.right - 2,
+      clientY: box.bottom - 2,
+      // The event's click count: 0 says the keyboard asked, as a keyboard click's does.
+      detail: instant ? 0 : 1,
+    }),
   );
 }
 
@@ -49,6 +57,8 @@ export function RowMenu({ rows, disabled, onOpenChange, onAction, children }: Ro
   const target = useRef<TreeRow | null>(null);
   // The row whose items show; kept while the menu closes, so they don't change mid-fade.
   const [shown, setShown] = useState<TreeRow | null>(null);
+  // Opened from the keyboard: no animation.
+  const [instant, setInstant] = useState(false);
 
   function onContextMenuCapture(event: MouseEvent<HTMLDivElement>) {
     const element = event.target instanceof Element ? event.target.closest<HTMLElement>("[data-tree-row]") : null;
@@ -65,9 +75,11 @@ export function RowMenu({ rows, disabled, onOpenChange, onAction, children }: Ro
       // The keyboard (Shift+F10) has no point: the menu opens from the row's "…" instead.
       event.stopPropagation();
       event.preventDefault();
-      openRowMenuFrom(element.querySelector<HTMLElement>("[data-row-menu]") ?? element);
+      openRowMenuFrom(element.querySelector<HTMLElement>("[data-row-menu]") ?? element, { instant: true });
       return;
     }
+    // A real right click or long press animates; the "…" asked from the keyboard doesn't.
+    setInstant(!event.isTrusted && event.detail === 0);
     target.current = row;
     opener.current = event.target instanceof Element ? event.target.closest("button") : null;
     setShown(row);
@@ -86,7 +98,7 @@ export function RowMenu({ rows, disabled, onOpenChange, onAction, children }: Ro
       }}
     >
       <ContextMenuPrimitive.Trigger onContextMenuCapture={onContextMenuCapture}>{children}</ContextMenuPrimitive.Trigger>
-      <DropdownMenuContent finalFocus={false} align="start" className="w-auto min-w-40">
+      <DropdownMenuContent finalFocus={false} instant={instant} align="start" className="w-auto min-w-40">
         {shown?.kind !== "note" && (
           <DropdownMenuItem
             onClick={() => {

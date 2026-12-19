@@ -350,7 +350,7 @@ function Row({
           aria-haspopup="menu"
           aria-expanded={menuOpen}
           title="Actions"
-          onClick={(event: MouseEvent<HTMLButtonElement>) => openRowMenuFrom(event.currentTarget)}
+          onClick={(event: MouseEvent<HTMLButtonElement>) => openRowMenuFrom(event.currentTarget, { instant: event.detail === 0 })}
           className={cn(
             "pressable absolute inset-y-0 right-0 flex w-10 items-center justify-center text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
             "md:inset-y-auto md:right-1 md:h-5 md:w-5 md:rounded-sm md:hover:bg-sidebar-accent md:hover:text-sidebar-foreground",
