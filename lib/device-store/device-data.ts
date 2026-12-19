@@ -1,6 +1,7 @@
 import { compareNatural } from "@/lib/format";
 import { deleteDatabase, type DatabaseOptions } from "./database";
-import { openDeviceStore as openStoreOnDevice, type Account, type DeviceStore, type DeviceStoreOptions } from "./store";
+import { openDeviceStore as openStoreOnDevice } from "./store";
+import type { Account, DeviceStore, DeviceStoreOptions } from "./types";
 
 /**
  * What an account leaves on a device besides its database: localStorage keys

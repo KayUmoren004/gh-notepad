@@ -10,8 +10,6 @@ import {
   notePath,
   originalPath,
   PERSONAL_NOTEBOOK,
-  purgeTime,
-  readNote,
   sanitizeFolderName,
   sanitizeTitle,
   titleOfPath,
@@ -21,344 +19,22 @@ import {
   UNTITLED,
   writeNote,
   type NoteFields,
-  type NotebookRef,
 } from "@/lib/notebook-format";
 import { canonicalTags, indexTags } from "@/lib/tags";
-import {
-  NotepadDatabase,
-  type AgreedVersion,
-  type AttachmentRow,
-  type DatabaseOptions,
-  type FolderRow,
-  type NoteRow,
-  type NotebookRow,
-} from "./database";
-import { createVersionCache, type VersionCache } from "./version-cache";
+import { NotepadDatabase, type AttachmentRow, type NoteRow } from "./database";
+import { createSyncLedger } from "./ledger";
+import { createDeviceMemory, parse, rowKey } from "./memory";
+import type { DeviceStore, DeviceStoreOptions } from "./types";
+import { createVersionCache } from "./version-cache";
 
-export type { AgreedVersion } from "./database";
+/**
+ * Opening the device store, and the UI's side of it: the intent-level
+ * operations every change to notes, folders and attachments goes through.
+ * What both sides share is the store's memory (`memory.ts`), written behind to
+ * IndexedDB (`write-behind.ts`); the sync engine's side is `ledger.ts`.
+ */
+
 export { notebookId } from "@/lib/notebook-format";
-
-/** The GitHub account whose device data this is. */
-export interface Account {
-  id: number;
-  login: string;
-}
-
-/** A note as the UI shows it. */
-export interface Note {
-  id: string;
-  /** The notebook's id, `owner/repo` lowercased. */
-  notebook: string;
-  path: string;
-  title: string;
-  /** `""` at the top level of the notebook. */
-  folder: string;
-  body: string;
-  tags: string[];
-  created: string | null;
-  updated: string | null;
-  /** The note's share link id while it is shared, from its frontmatter. */
-  share: string | null;
-  /**
-   * When the note was moved to the Trash (ISO 8601, `""` when its file doesn't
-   * say) while it is there: its `path` is then under `.trash/`. `null` for a
-   * note that isn't in the Trash.
-   */
-  trashed: string | null;
-  /** Its latest edits are stored on this device and survive a reload. */
-  saved: boolean;
-  /** This device's version matches the notebook's on GitHub. */
-  synced: boolean;
-}
-
-/** A folder kept on its own, whether or not notes are in it: made with "New folder", or marked by a `.gitkeep` in the notebook. */
-export interface Folder {
-  notebook: string;
-  /** `Projects/Garden`, or `.trash/Projects/Garden` while in the Trash. */
-  path: string;
-  /** Its marker in the notebook is where this device has it. */
-  synced: boolean;
-  /** When the folder was moved to the Trash (ISO 8601, `""` when unknown) while it is there; `null` otherwise. */
-  trashed: string | null;
-}
-
-export interface DeviceState {
-  /** Every note on the device, by id. Unchanged notes keep their identity across states. */
-  notes: ReadonlyMap<string, Note>;
-  /** Every notebook sync has located on GitHub, by id: the personal notebook once found or created, and every shared one. */
-  notebooks: ReadonlyMap<string, Notebook>;
-  /** Every folder kept on its own, by notebook and path. Folders that only hold notes aren't here: the tree derives them. */
-  folders: ReadonlyMap<string, Folder>;
-  /** Counts local edits, so sync can tell typing from its own changes. */
-  edits: number;
-  /**
-   * Attachments the notebook refused, oldest first: still shown from the
-   * device copy, out of every push, until removed. Keeps its identity while
-   * nothing about attachments changes.
-   */
-  failedAttachments: readonly FailedAttachment[];
-}
-
-/** An attachment inserted on this device that its notebook refused. */
-export interface FailedAttachment {
-  notebook: string;
-  path: string;
-  /** Why, in the member's words: the refusal the notebook route gave. */
-  reason: string;
-}
-
-export interface Notebook {
-  id: string;
-  owner: string;
-  repo: string;
-  /** `null` until the notebook has been found on GitHub. */
-  branch: string | null;
-  /** The head commit this device last pulled or pushed. */
-  head: string | null;
-}
-
-/** A note as sync sees it: the device's file, and the version both sides last agreed on. */
-export interface SyncRecord {
-  id: string;
-  path: string;
-  text: string;
-  revision: number;
-  /** `null` for a note that has never reached its notebook. */
-  base: AgreedVersion | null;
-  /** The device's version differs from `base`: there is something to push. Never for a deleted note. */
-  dirty: boolean;
-  /** Deleted for good from the Trash: the push removes `base.path` (never `null` then), and the note is gone once it lands. */
-  deleted: boolean;
-}
-
-/** A folder kept on its own, as sync sees it. */
-export interface FolderRecord {
-  path: string;
-  /** Where its marker is in the notebook; `null` for one that has never reached it. */
-  base: string | null;
-  /** The marker must be added or moved: there is something to push. Never for a deleted folder. */
-  dirty: boolean;
-  /** When it was moved to the Trash while it is there (`""` when unknown), the content of its marker; `null` otherwise. */
-  trashed: string | null;
-  /** Deleted for good from the Trash: the push removes the marker at `base`, and the folder is gone once it lands. */
-  deleted: boolean;
-}
-
-/** What a pull decided for one folder kept on its own. */
-export type FolderPullChange =
-  /** The folder as it now stands on the device, and where the notebook has its marker (`null`: nowhere, yet); `trashed` is what a trashed marker says. */
-  | { path: string; base: string | null; trashed?: string }
-  /** Its marker left the notebook and nothing changed here: the folder goes from the device too. */
-  | { path: string; remove: true };
-
-/** A folder renamed or moved on this device since the last push, for the commit message. */
-export interface FolderMove {
-  from: string;
-  to: string;
-}
-
-/** What a pull decided for one note. */
-export type PullChange =
-  /** The note as it now stands on the device, and the version now agreed with the notebook. */
-  | { id: string; base: AgreedVersion | null; device: { path: string; text: string } }
-  /** The note left the notebook and has nothing unsynced: it goes from the device too. */
-  | { id: string; remove: true };
-
-/** An image to attach: its content type and bytes (a `File` will do). */
-export interface NewAttachment {
-  type: string;
-  bytes: Blob;
-}
-
-/** An attachment waiting for the push that commits it. */
-export interface PendingAttachment {
-  path: string;
-  type: string;
-  bytes: Blob;
-  /** The blob SHA GitHub gave its bytes, once stored there; `null` until then. */
-  sha: string | null;
-}
-
-/** The sync engine's side of the store. The UI never calls these. */
-export interface SyncLedger {
-  notebook: (id: string) => Notebook | undefined;
-  /** Records where a notebook lives on GitHub, once it has been found or created. */
-  locate: (id: string, location: NotebookRef) => void;
-  records: (notebook: string) => SyncRecord[];
-  /** The folders kept on their own, by path. */
-  folders: (notebook: string) => FolderRecord[];
-  /** Folders renamed or moved here since the last push, oldest first, so a push can say what it did. */
-  folderMoves: (notebook: string) => FolderMove[];
-  /**
-   * Applies a pull in one step: remote versions, agreed bases, the folders
-   * kept on their own and the new head commit. A `null` head leaves the head
-   * as it was, for a pull whose outcome only counts once a push commits it
-   * (converting v1 notes).
-   */
-  applyPull: (
-    notebook: string,
-    head: string | null,
-    changes: readonly PullChange[],
-    folderChanges?: readonly FolderPullChange[],
-  ) => void;
-  /**
-   * Records a successful push: each pushed version becomes the agreed base,
-   * each folder in `folders` has its marker where this device has it, and
-   * the notes (by id) and folders (by path) in `removed` are gone for good.
-   * Text typed while the push was in flight stays, and keeps the note unsynced.
-   */
-  applyPush: (
-    notebook: string,
-    head: string,
-    pushed: readonly { id: string; base: AgreedVersion }[],
-    folders?: readonly string[],
-    removed?: { notes: readonly string[]; folders: readonly string[] },
-  ) => void;
-  /**
-   * Marks for deletion, as a push would be asked to, every note and folder
-   * that has been in the Trash since before `before` (a time) for the
-   * retention period; returns how many of each. Not an edit: sync's own doing.
-   */
-  purge: (notebook: string, before: number) => { notes: number; folders: number };
-
-  /** Attachments inserted on this device that no commit holds yet, and the notebook hasn't refused. */
-  pendingAttachments: (notebook: string) => PendingAttachment[];
-  /** Records that an attachment's bytes are stored on GitHub as blob `sha`, so a retried push needn't send them again. */
-  recordAttachmentBlob: (notebook: string, path: string, sha: string) => void;
-  /**
-   * Records that the notebook refused an attachment for `reason` (it is over
-   * the deployment's size limit): it leaves the pending ones for good, so the
-   * notes that embed it still sync, and is listed in `failedAttachments`.
-   */
-  failAttachment: (notebook: string, path: string, reason: string) => void;
-  /** Records that a commit added these attachments to the notebook. The device keeps its copies for showing them offline. */
-  applyAttachmentPush: (notebook: string, paths: readonly string[]) => void;
-}
-
-export interface DeviceStore {
-  readonly account: Account;
-  /** The member's personal notebook, `<login>/my-notes`. */
-  readonly personalNotebook: string;
-
-  getState: () => DeviceState;
-  /** Calls `listener` after every change; returns the unsubscribe function. */
-  subscribe: (listener: () => void) => () => void;
-  note: (id: string) => Note | undefined;
-  /** Where a notebook is on GitHub, for the UI's own remote calls (history, attachments, share links); `null` until sync has located it. */
-  notebookRef: (id: string) => NotebookRef | null;
-  /** The notebook's head commit as this device last pulled or pushed it; `null` before the first sync. Changes are announced through `subscribe`. */
-  notebookHead: (id: string) => string | null;
-
-  /** Creates an untitled note (titles de-duplicated in its folder) and returns its id. */
-  createNote: (options?: { notebook?: string; folder?: string }) => string;
-  /** Replaces a note's body, as typed. */
-  editBody: (id: string, body: string) => void;
-  /** Renames a note: the title is sanitised and de-duplicated, and becomes its file name. */
-  rename: (id: string, title: string) => void;
-  /**
-   * Replaces a note's tags, as typed: cleaned (`cleanTags`), each one taking
-   * the casing it already has elsewhere on the device, written into the note's
-   * frontmatter, so sync pushes it like any other edit.
-   */
-  setTags: (id: string, tags: readonly string[]) => void;
-  /**
-   * Marks the note shared under `share` (a share id), or not shared with
-   * `null`. The frontmatter field syncs like any edit, so other devices see it.
-   */
-  setShare: (id: string, share: string | null) => void;
-  /** Moves a note into `folder` (`""` for the top level), de-duplicating its title there; returns nothing if it is there already. */
-  moveNote: (id: string, folder: string) => void;
-
-  /**
-   * Makes a folder in `parent` (`""` for the top level), kept even while empty.
-   * The name is sanitised and de-duplicated among the folders beside it.
-   * Returns the folder's path.
-   */
-  createFolder: (notebook: string, parent: string, name: string) => string;
-  /** Renames a folder: everything in it moves along, notes keeping their ids. Returns the folder's new path. */
-  renameFolder: (notebook: string, path: string, name: string) => string;
-  /**
-   * Moves a folder into `destination` (`""` for the top level), everything in
-   * it along, its name de-duplicated there. Throws for a move into itself.
-   * Returns the folder's new path.
-   */
-  moveFolder: (notebook: string, path: string, destination: string) => string;
-
-  /**
-   * Moves a note to the Trash: its file goes under `.trash/` at its original
-   * path (title de-duplicated there), recording when in its frontmatter. It
-   * keeps its id, and leaves the tree, tags, search and Recent.
-   */
-  trashNote: (id: string) => void;
-  /**
-   * Moves a folder to the Trash with everything in it, in one step: every
-   * note under it, and its markers, go under `.trash/` (the name
-   * de-duplicated there); the folder gets a marker if it had none, so the
-   * Trash lists it as one thing. Returns the folder's trashed path.
-   */
-  trashFolder: (notebook: string, path: string) => string;
-  /** Puts a trashed note back where it was, recreating its folder and de-duplicating its title there. */
-  restoreNote: (id: string) => void;
-  /** Puts a trashed folder (`.trash/Garden`) back where it was with everything in it, its name de-duplicated; returns its path. */
-  restoreFolder: (notebook: string, path: string) => string;
-  /**
-   * Removes a trashed note for good: gone from the device at once, and from
-   * the notebook with the next push. A note that isn't in the Trash is left alone.
-   */
-  deleteNoteForever: (id: string) => void;
-  /** Removes a trashed folder for good with everything in it. */
-  deleteFolderForever: (notebook: string, path: string) => void;
-  /** Removes everything in a notebook's Trash for good. */
-  emptyTrash: (notebook: string) => void;
-
-  /**
-   * Stores an image on this device, to be committed under `attachments/` with
-   * the next push, and returns the root-relative link a note embeds it with.
-   * Throws, storing nothing, for a file that isn't an attachable image (the
-   * message is for the member: see `imageProblem`).
-   */
-  addAttachment: (notebook: string, image: NewAttachment) => string;
-  /** A URL showing the device's copy of the attachment at `path`, or `null` if this device holds none. */
-  attachmentSrc: (notebook: string, path: string) => string | null;
-  /**
-   * Forgets an attachment this device holds (one the notebook refused, say)
-   * and takes its images out of every note in the notebook that embeds it,
-   * as an edit, so the notes sync without the link.
-   */
-  removeAttachment: (notebook: string, path: string) => void;
-
-  /**
-   * Removes a notebook from this device with every note and attachment it
-   * holds: after leaving it, or once the member can no longer open it. Edits
-   * not yet synced go with it. The personal notebook can't be forgotten.
-   */
-  forgetNotebook: (id: string) => void;
-
-  readonly sync: SyncLedger;
-  /** Commit data the History panel has fetched, kept on the device for good: commits never change. */
-  readonly versions: VersionCache;
-
-  /** Writes everything pending to IndexedDB now. */
-  flush: () => Promise<void>;
-  /** Flushes and closes the database. */
-  close: () => Promise<void>;
-}
-
-export interface DeviceStoreOptions extends DatabaseOptions {
-  account: Account;
-  /** Delay of the trailing write after a change. Default 250 ms. */
-  writeDelayMs?: number;
-  now?: () => number;
-  newId?: () => string;
-}
-
-interface Entry {
-  row: NoteRow;
-  /** The revision IndexedDB holds. */
-  persisted: number;
-  /** Parsed `row.text`, kept until the text changes. */
-  parsed: { text: string; fields: NoteFields };
-}
 
 export function personalNotebookId(login: string): string {
   return notebookId(login, PERSONAL_NOTEBOOK);
@@ -373,163 +49,18 @@ export async function openDeviceStore(options: DeviceStoreOptions): Promise<Devi
 
   const db = new NotepadDatabase(account.id, options);
   await db.open();
-  const [noteRows, notebookRows, attachmentRows, folderRows] = await Promise.all([
+  const [notes, notebookRows, attachmentRows, folderRows] = await Promise.all([
     db.notes.toArray(),
     db.notebooks.toArray(),
     db.attachments.toArray(),
     db.folders.toArray(),
   ]);
 
-  const entries = new Map<string, Entry>();
-  for (const row of noteRows) entries.set(row.key, { row, persisted: row.revision, parsed: parse(row.text) });
-  const notebooks = new Map<string, NotebookRow>(notebookRows.map((row) => [row.id, row]));
-  const attachments = new Map<string, AttachmentRow>(attachmentRows.map((row) => [attachmentKey(row), row]));
-  const folders = new Map<string, FolderRow>(folderRows.map((row) => [pathKey(row), row]));
-  /** Folders renamed or moved since the last push, by notebook; only for naming that push. */
-  const folderMoves = new Map<string, FolderMove[]>();
+  const memory = createDeviceMemory(db, { notes, notebooks: notebookRows, attachments: attachmentRows, folders: folderRows }, { writeDelayMs });
+  const { entries, notebooks, attachments, folders, folderMoves, queues } = memory;
+  const { getState, subscribe, publish, schedule, flush, changed, putFolder, dropNote, dropFolderForGood, deleteTrashed } = memory;
   /** Object URLs made for showing device copies, revoked when the store closes. */
   const objectUrls = new Map<string, string>();
-
-  const listeners = new Set<() => void>();
-  let state: DeviceState = {
-    notes: new Map([...entries].filter(([, entry]) => !entry.row.deleted).map(([key, entry]) => [key, view(entry)])),
-    notebooks: notebookViews(notebooks),
-    folders: folderViews(),
-    edits: 0,
-    failedAttachments: failedAttachments(attachments),
-  };
-
-  const pendingNotes = new Set<string>();
-  const removedNotes = new Set<string>();
-  const pendingNotebooks = new Set<string>();
-  const removedNotebooks = new Set<string>();
-  const pendingAttachmentRows = new Set<string>();
-  const removedAttachmentRows = new Map<string, [string, string]>();
-  const pendingFolders = new Set<string>();
-  /** `[notebook, path]` keys of folder rows to delete: a renamed folder's row moves to a new key. */
-  const removedFolders = new Map<string, [string, string]>();
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  let writing: Promise<void> = Promise.resolve();
-
-  function folderViews(): Map<string, Folder> {
-    return new Map(
-      [...folders]
-        .filter(([, row]) => !row.deleted)
-        .map(([key, row]) => [
-          key,
-          { notebook: row.notebook, path: row.path, synced: row.base === row.path, trashed: isTrashPath(row.path) ? (row.trashed ?? "") : null },
-        ]),
-    );
-  }
-
-  /** Publishes new views of the changed notes (and of the notebooks, folders or attachments, when they changed), then tells subscribers. */
-  function publish(
-    changed: Iterable<string>,
-    edits = 0,
-    { attachments: attachmentsChanged = false, notebooksChanged = false, folders: foldersChanged = false } = {},
-  ) {
-    const notes = new Map(state.notes);
-    for (const key of changed) {
-      const entry = entries.get(key);
-      if (entry && !entry.row.deleted) notes.set(key, view(entry));
-      else notes.delete(key);
-    }
-    state = {
-      notes,
-      notebooks: notebooksChanged ? notebookViews(notebooks) : state.notebooks,
-      folders: foldersChanged ? folderViews() : state.folders,
-      edits: state.edits + edits,
-      failedAttachments: attachmentsChanged ? failedAttachments(attachments) : state.failedAttachments,
-    };
-    for (const listener of [...listeners]) listener();
-  }
-
-  function schedule() {
-    timer ??= setTimeout(() => void flush(), writeDelayMs);
-  }
-
-  function changed(keys: Iterable<string>, { edit = false, folders: foldersChanged = false } = {}) {
-    const list = [...keys];
-    for (const key of list) {
-      if (entries.has(key)) pendingNotes.add(key);
-      else removedNotes.add(key);
-    }
-    publish(list, edit ? 1 : 0, { folders: foldersChanged });
-    schedule();
-  }
-
-  function flush(): Promise<void> {
-    clearTimeout(timer);
-    timer = undefined;
-    const notes = [...pendingNotes].flatMap((key) => {
-      const entry = entries.get(key);
-      return entry ? [{ ...entry.row }] : [];
-    });
-    const removed = [...removedNotes];
-    const books = [...pendingNotebooks].flatMap((id) => {
-      const row = notebooks.get(id);
-      return row ? [{ ...row }] : [];
-    });
-    const forgotten = [...removedNotebooks];
-    const images = [...pendingAttachmentRows].flatMap((key) => {
-      const row = attachments.get(key);
-      return row ? [{ ...row }] : [];
-    });
-    const removedImages = [...removedAttachmentRows];
-    const kept = [...pendingFolders].flatMap((key) => {
-      const row = folders.get(key);
-      return row ? [{ ...row }] : [];
-    });
-    const unkept = [...removedFolders];
-    pendingNotes.clear();
-    removedNotes.clear();
-    pendingNotebooks.clear();
-    removedNotebooks.clear();
-    pendingAttachmentRows.clear();
-    removedAttachmentRows.clear();
-    pendingFolders.clear();
-    removedFolders.clear();
-    const nothing = [notes, removed, books, forgotten, images, removedImages, kept, unkept].every((list) => list.length === 0);
-    if (nothing) return writing;
-
-    writing = writing.then(async () => {
-      try {
-        await db.transaction("rw", db.notes, db.notebooks, db.attachments, db.folders, async () => {
-          if (notes.length > 0) await db.notes.bulkPut(notes);
-          if (removed.length > 0) await db.notes.bulkDelete(removed);
-          if (books.length > 0) await db.notebooks.bulkPut(books);
-          if (forgotten.length > 0) await db.notebooks.bulkDelete(forgotten);
-          if (images.length > 0) await db.attachments.bulkPut(images);
-          if (removedImages.length > 0) await db.attachments.bulkDelete(removedImages.map(([, key]) => key));
-          if (unkept.length > 0) await db.folders.bulkDelete(unkept.map(([, key]) => key));
-          if (kept.length > 0) await db.folders.bulkPut(kept);
-        });
-      } catch (error) {
-        // Keep everything pending and try again; nothing in memory is lost.
-        for (const row of notes) pendingNotes.add(row.key);
-        for (const key of removed) removedNotes.add(key);
-        for (const row of books) pendingNotebooks.add(row.id);
-        for (const id of forgotten) removedNotebooks.add(id);
-        for (const row of images) pendingAttachmentRows.add(attachmentKey(row));
-        for (const [key, id] of removedImages) removedAttachmentRows.set(key, id);
-        for (const row of kept) pendingFolders.add(pathKey(row));
-        for (const [key, value] of unkept) removedFolders.set(key, value);
-        schedule();
-        console.error("Saving to this device failed; retrying", error);
-        return;
-      }
-      const saved: string[] = [];
-      for (const row of notes) {
-        const entry = entries.get(row.key);
-        if (entry && row.revision > entry.persisted) {
-          entry.persisted = row.revision;
-          saved.push(row.key);
-        }
-      }
-      if (saved.length > 0) publish(saved);
-    });
-    return writing;
-  }
 
   // Tab switches, app switches and page unloads write at once instead of waiting for the trailing write.
   const flushOnHide = () => {
@@ -564,27 +95,6 @@ export async function openDeviceStore(options: DeviceStoreOptions): Promise<Devi
     return [...names];
   }
 
-  /** Adds a folder row (or moves one to its new key), to be written. */
-  function putFolder(row: FolderRow, previousPath?: string) {
-    if (previousPath !== undefined && previousPath !== row.path) {
-      const old = pathKey({ notebook: row.notebook, path: previousPath });
-      folders.delete(old);
-      pendingFolders.delete(old);
-      removedFolders.set(old, [row.notebook, previousPath]);
-    }
-    const key = pathKey(row);
-    folders.set(key, row);
-    pendingFolders.add(key);
-    removedFolders.delete(key);
-  }
-
-  function dropFolder(notebook: string, path: string) {
-    const key = pathKey({ notebook, path });
-    if (!folders.delete(key)) return;
-    pendingFolders.delete(key);
-    removedFolders.set(key, [notebook, path]);
-  }
-
   /**
    * Moves the folder at `from` to `to`: every note and folder marker in it
    * goes along, notes keeping their ids. Into or out of the Trash, `trashed`
@@ -617,48 +127,6 @@ export async function openDeviceStore(options: DeviceStoreOptions): Promise<Devi
     return to;
   }
 
-  /** Marks a note deleted for good: at once when the notebook never had it, otherwise until the push that removes it lands. */
-  function dropNote(key: string, entry: Entry) {
-    if (entry.row.base === null) {
-      entries.delete(key);
-      return;
-    }
-    entry.row.deleted = true;
-    entry.row.revision++;
-  }
-
-  /** Marks a folder's marker deleted for good, the same way. */
-  function dropFolderForGood(row: FolderRow) {
-    if (row.base === null) {
-      dropFolder(row.notebook, row.path);
-      return;
-    }
-    row.deleted = true;
-    putFolder(row);
-  }
-
-  /** Deletes for good every trashed note and folder that `expired` says is due; returns how many of each. */
-  function deleteTrashed(notebook: string, expired: (trashed: string) => boolean, edit: boolean) {
-    const keys: string[] = [];
-    let notes = 0;
-    let dropped = 0;
-    for (const [key, entry] of entries) {
-      const { row } = entry;
-      if (row.notebook !== notebook || row.deleted || !isTrashPath(row.path)) continue;
-      if (!expired(entry.parsed.fields.trashed ?? "")) continue;
-      dropNote(key, entry);
-      keys.push(key);
-      notes++;
-    }
-    for (const row of [...folders.values()]) {
-      if (row.notebook !== notebook || row.deleted || !isTrashPath(row.path) || !expired(row.trashed ?? "")) continue;
-      dropFolderForGood(row);
-      dropped++;
-    }
-    changed(keys, { edit: edit && (notes > 0 || dropped > 0), folders: dropped > 0 });
-    return { notes, folders: dropped };
-  }
-
   function iso() {
     return new Date(now()).toISOString();
   }
@@ -671,184 +139,12 @@ export async function openDeviceStore(options: DeviceStoreOptions): Promise<Devi
     changed([id], { edit: true });
   }
 
-  const sync: SyncLedger = {
-    notebook: (id) => {
-      const row = notebooks.get(id);
-      return row && { ...row };
-    },
-
-    locate: (id, { owner, repo, branch }) => {
-      const row = notebooks.get(id);
-      if (row && row.owner === owner && row.repo === repo && row.branch === branch) return;
-      notebooks.set(id, { id, owner, repo, branch, head: row?.branch === branch ? row.head : null });
-      pendingNotebooks.add(id);
-      removedNotebooks.delete(id);
-      publish([], 0, { notebooksChanged: true });
-      schedule();
-    },
-
-    records: (notebook) =>
-      [...entries.values()]
-        .filter(({ row }) => row.notebook === notebook)
-        .map(({ row }) => ({
-          id: row.key,
-          path: row.path,
-          text: row.text,
-          revision: row.revision,
-          base: row.base && { ...row.base },
-          dirty: !row.deleted && isDirty(row),
-          deleted: row.deleted === true,
-        })),
-
-    folders: (notebook) =>
-      [...folders.values()]
-        .filter((row) => row.notebook === notebook)
-        .map((row) => ({
-          path: row.path,
-          base: row.base,
-          dirty: !row.deleted && row.base !== row.path,
-          trashed: isTrashPath(row.path) ? (row.trashed ?? "") : null,
-          deleted: row.deleted === true,
-        }))
-        .sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0)),
-
-    folderMoves: (notebook) => [...(folderMoves.get(notebook) ?? [])],
-
-    applyPull: (notebook, head, changes, folderChanges = []) => {
-      for (const change of folderChanges) {
-        if ("remove" in change) {
-          dropFolder(notebook, change.path);
-          continue;
-        }
-        const existing = folders.get(pathKey({ notebook, path: change.path }));
-        if (existing) {
-          existing.base = change.base;
-          if (change.trashed !== undefined) existing.trashed = change.trashed || undefined;
-          // Changed in the notebook since it was deleted here: the notebook's version wins, and the folder is back.
-          delete existing.deleted;
-        }
-        putFolder(existing ?? { notebook, path: change.path, base: change.base, ...(change.trashed ? { trashed: change.trashed } : {}) });
-      }
-      for (const change of changes) {
-        if ("remove" in change) {
-          entries.delete(change.id);
-          continue;
-        }
-        const existing = entries.get(change.id);
-        if (existing) {
-          existing.row.base = change.base;
-          existing.row.path = change.device.path;
-          existing.row.text = change.device.text;
-          // Changed in the notebook since it was deleted here: the notebook's version wins, and the note is back.
-          delete existing.row.deleted;
-          if (existing.parsed.text !== existing.row.text) existing.parsed = parse(existing.row.text);
-        } else {
-          const row: NoteRow = {
-            key: change.id,
-            notebook,
-            path: change.device.path,
-            text: change.device.text,
-            revision: 0,
-            base: change.base,
-          };
-          entries.set(change.id, { row, persisted: 0, parsed: parse(row.text) });
-        }
-      }
-      if (head !== null) setHead(notebook, head);
-      changed(
-        changes.map((change) => change.id),
-        { folders: folderChanges.length > 0 },
-      );
-    },
-
-    applyPush: (notebook, head, pushed, landedFolders = [], removed = { notes: [], folders: [] }) => {
-      const keys: string[] = [];
-      for (const { id, base } of pushed) {
-        const entry = entries.get(id);
-        if (!entry) continue;
-        entry.row.base = { ...base };
-        keys.push(id);
-      }
-      for (const path of landedFolders) {
-        const row = folders.get(pathKey({ notebook, path }));
-        if (!row) continue;
-        row.base = path;
-        putFolder(row);
-      }
-      for (const id of removed.notes) {
-        if (entries.get(id)?.row.deleted) {
-          entries.delete(id);
-          keys.push(id);
-        }
-      }
-      for (const path of removed.folders) {
-        if (folders.get(pathKey({ notebook, path }))?.deleted) dropFolder(notebook, path);
-      }
-      // The push has said what it did; the next one starts its own account.
-      folderMoves.delete(notebook);
-      setHead(notebook, head);
-      changed(keys, { folders: landedFolders.length > 0 || removed.folders.length > 0 });
-    },
-
-    purge: (notebook, before) =>
-      deleteTrashed(
-        notebook,
-        (trashed) => {
-          const due = purgeTime(trashed);
-          return due !== null && due <= before;
-        },
-        false,
-      ),
-
-    pendingAttachments: (notebook) =>
-      [...attachments.values()]
-        .filter((row) => row.notebook === notebook && !row.synced && !row.failed)
-        .map(({ path, type, bytes, sha }) => ({ path, type, bytes, sha })),
-
-    recordAttachmentBlob: (notebook, path, sha) => {
-      const row = attachments.get(attachmentKey({ notebook, path }));
-      if (!row || row.sha === sha) return;
-      row.sha = sha;
-      pendingAttachmentRows.add(attachmentKey(row));
-      schedule();
-    },
-
-    failAttachment: (notebook, path, reason) => {
-      const row = attachments.get(attachmentKey({ notebook, path }));
-      if (!row || row.synced || row.failed === reason) return;
-      row.failed = reason;
-      pendingAttachmentRows.add(attachmentKey(row));
-      publish([], 0, { attachments: true });
-      schedule();
-    },
-
-    applyAttachmentPush: (notebook, paths) => {
-      for (const path of paths) {
-        const row = attachments.get(attachmentKey({ notebook, path }));
-        if (!row || row.synced) continue;
-        row.synced = true;
-        pendingAttachmentRows.add(attachmentKey(row));
-      }
-      schedule();
-    },
-  };
-
-  function setHead(notebook: string, head: string) {
-    const row = notebooks.get(notebook);
-    if (!row) return;
-    row.head = head;
-    pendingNotebooks.add(notebook);
-  }
-
   return {
     account,
     personalNotebook,
-    getState: () => state,
-    subscribe: (listener) => {
-      listeners.add(listener);
-      return () => listeners.delete(listener);
-    },
-    note: (id) => state.notes.get(id),
+    getState,
+    subscribe,
+    note: (id) => getState().notes.get(id),
     notebookRef: (id) => {
       const row = notebooks.get(id);
       return row?.branch ? { owner: row.owner, repo: row.repo, branch: row.branch } : null;
@@ -892,7 +188,7 @@ export async function openDeviceStore(options: DeviceStoreOptions): Promise<Devi
 
     setTags: (id, tags) =>
       edit(id, (row, fields) => {
-        const index = indexTags([...state.notes.values()]);
+        const index = indexTags([...getState().notes.values()]);
         const next = canonicalTags(tags, index);
         if (next.length === fields.tags.length && next.every((tag, i) => tag === fields.tags[i])) return false;
         // The first save of a file written elsewhere gives it frontmatter with this note's id.
@@ -1007,8 +303,8 @@ export async function openDeviceStore(options: DeviceStoreOptions): Promise<Devi
         sha: null,
         synced: false,
       };
-      attachments.set(attachmentKey(row), row);
-      pendingAttachmentRows.add(attachmentKey(row));
+      attachments.set(rowKey(row), row);
+      queues.attachments.put(rowKey(row));
       // Counts as an edit: the note that embeds it changes next, and the pair goes out together.
       publish([], 1);
       schedule();
@@ -1016,7 +312,7 @@ export async function openDeviceStore(options: DeviceStoreOptions): Promise<Devi
     },
 
     attachmentSrc: (notebook, path) => {
-      const key = attachmentKey({ notebook, path });
+      const key = rowKey({ notebook, path });
       const row = attachments.get(key);
       if (!row) return null;
       let url = objectUrls.get(key);
@@ -1028,12 +324,11 @@ export async function openDeviceStore(options: DeviceStoreOptions): Promise<Devi
     },
 
     removeAttachment: (notebook, path) => {
-      const key = attachmentKey({ notebook, path });
+      const key = rowKey({ notebook, path });
       const row = attachments.get(key);
       if (!row) return;
       attachments.delete(key);
-      pendingAttachmentRows.delete(key);
-      removedAttachmentRows.set(key, [row.notebook, row.path]);
+      queues.attachments.remove(key, [row.notebook, row.path]);
       const url = objectUrls.get(key);
       if (url) {
         URL.revokeObjectURL(url);
@@ -1050,7 +345,7 @@ export async function openDeviceStore(options: DeviceStoreOptions): Promise<Devi
         entry.parsed = parse(entry.row.text);
         edited.push(id);
       }
-      for (const id of edited) pendingNotes.add(id);
+      for (const id of edited) queues.notes.put(id);
       // An edit only when a note changed: that is what there is to sync.
       publish(edited, edited.length > 0 ? 1 : 0, { attachments: true });
     },
@@ -1060,27 +355,24 @@ export async function openDeviceStore(options: DeviceStoreOptions): Promise<Devi
       const keys = [...entries].filter(([, { row }]) => row.notebook === id).map(([key]) => key);
       for (const key of keys) {
         entries.delete(key);
-        pendingNotes.delete(key);
-        removedNotes.add(key);
+        queues.notes.remove(key, key);
       }
       for (const [key, row] of [...attachments]) {
         if (row.notebook !== id) continue;
         attachments.delete(key);
-        pendingAttachmentRows.delete(key);
-        removedAttachmentRows.set(key, [row.notebook, row.path]);
+        queues.attachments.remove(key, [row.notebook, row.path]);
         const url = objectUrls.get(key);
         if (url) {
           URL.revokeObjectURL(url);
           objectUrls.delete(key);
         }
       }
-      if (notebooks.delete(id)) removedNotebooks.add(id);
-      pendingNotebooks.delete(id);
+      if (notebooks.delete(id)) queues.notebooks.remove(id, id);
       publish(keys, 0, { notebooksChanged: true });
       schedule();
     },
 
-    sync,
+    sync: createSyncLedger(memory),
     versions: createVersionCache(db),
     flush,
     close: async () => {
@@ -1093,53 +385,5 @@ export async function openDeviceStore(options: DeviceStoreOptions): Promise<Devi
       objectUrls.clear();
       db.close();
     },
-  };
-}
-
-function attachmentKey({ notebook, path }: { notebook: string; path: string }): string {
-  return `${notebook}\u0000${path}`;
-}
-
-function pathKey({ notebook, path }: { notebook: string; path: string }): string {
-  return `${notebook}\u0000${path}`;
-}
-
-/** The refused attachments among `rows`, in the order they were inserted. */
-function failedAttachments(rows: ReadonlyMap<string, AttachmentRow>): FailedAttachment[] {
-  const failed: FailedAttachment[] = [];
-  for (const row of rows.values()) {
-    if (row.failed && !row.synced) failed.push({ notebook: row.notebook, path: row.path, reason: row.failed });
-  }
-  return failed;
-}
-
-function notebookViews(rows: ReadonlyMap<string, NotebookRow>): ReadonlyMap<string, Notebook> {
-  return new Map([...rows].map(([id, row]) => [id, { ...row }]));
-}
-
-function parse(text: string): Entry["parsed"] {
-  return { text, fields: readNote(text) };
-}
-
-function isDirty(row: NoteRow): boolean {
-  return row.base === null || row.base.path !== row.path || row.base.text !== row.text;
-}
-
-function view({ row, persisted, parsed }: Entry): Note {
-  const { fields } = parsed;
-  return {
-    id: row.key,
-    notebook: row.notebook,
-    path: row.path,
-    title: titleOfPath(row.path),
-    folder: folderOfPath(row.path),
-    body: fields.body,
-    tags: fields.tags,
-    created: fields.created,
-    updated: fields.updated,
-    share: fields.share,
-    trashed: isTrashPath(row.path) ? (fields.trashed ?? "") : null,
-    saved: persisted >= row.revision,
-    synced: !isDirty(row),
   };
 }

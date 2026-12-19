@@ -25,6 +25,10 @@
  *   browser never see each other's. `deleteDeviceData` removes all of it (what
  *   signing out with "Remove notes from this device" does); `unsyncedNotes`
  *   says what that would lose.
+ *
+ * Inside, the store's memory (`memory.ts`) is shared by the UI's operations
+ * (`store.ts`) and the sync engine's side (`ledger.ts`), and written behind to
+ * IndexedDB (`write-behind.ts`); the public types are in `types.ts`.
  */
 export {
   clearDeviceKeys,
@@ -36,25 +40,24 @@ export {
   type DeviceDataOptions,
   type UnsyncedNote,
 } from "./device-data";
-export {
-  notebookId,
-  personalNotebookId,
-  type Account,
-  type AgreedVersion,
-  type DeviceState,
-  type DeviceStore,
-  type DeviceStoreOptions,
-  type FailedAttachment,
-  type Folder,
-  type FolderMove,
-  type FolderPullChange,
-  type FolderRecord,
-  type NewAttachment,
-  type Note,
-  type Notebook,
-  type PendingAttachment,
-  type PullChange,
-  type SyncLedger,
-  type SyncRecord,
-} from "./store";
+export { notebookId, personalNotebookId } from "./store";
+export type {
+  Account,
+  AgreedVersion,
+  DeviceState,
+  DeviceStore,
+  DeviceStoreOptions,
+  FailedAttachment,
+  Folder,
+  FolderMove,
+  FolderPullChange,
+  FolderRecord,
+  NewAttachment,
+  Note,
+  Notebook,
+  PendingAttachment,
+  PullChange,
+  SyncLedger,
+  SyncRecord,
+} from "./types";
 export type { CachedHistory, CachedVersion, VersionCache } from "./version-cache";
