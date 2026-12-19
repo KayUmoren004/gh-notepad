@@ -11,10 +11,13 @@
  * - `flattenTrees` turns the trees into the rows a (virtualised) list renders,
  *   skipping what is inside collapsed notebooks and folders; `keysAbove` names
  *   what to expand so a given note shows.
+ * - `trashItems` lists what is in the Trash: notes deleted on their own and
+ *   folders deleted with everything in them, the latest first (`trash.ts`).
  * - `recentNotes`, `breadcrumbOf` and `formatNoteCount` are the small
  *   derivations the shell's labels need.
  */
 export { dropProblem, moveDestinations, type DragSource, type DropTarget, type MoveDestination } from "./moves";
+export { trashItems, type TrashFolderInput, type TrashItem, type TrashNoteInput } from "./trash";
 export {
   breadcrumbOf,
   buildNotebookTrees,
