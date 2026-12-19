@@ -1,10 +1,17 @@
 "use client";
 
-import { Ellipsis, FolderInput, Pencil } from "lucide-react";
+import { Ellipsis, FolderInput, Pencil, Trash2 } from "lucide-react";
 import { useRef, useState, type ReactNode } from "react";
 import { MoveToSheet } from "@/components/shell/move-to-sheet";
+import { useDelete } from "@/components/trash/use-delete";
 import { Button } from "@/components/ui/button";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import type { Note } from "@/lib/device-store";
 import type { DragSource } from "@/lib/notebook-tree";
 
@@ -17,12 +24,13 @@ export interface MoreMenuProps {
 }
 
 /**
- * The note's "…" in the top bar: Rename, Move to…, and whatever other
- * features add. Actions that need the member's attention elsewhere (the
+ * The note's "…" in the top bar: Rename, Move to…, whatever other features
+ * add, and Delete (to the Trash, with Undo in a toast). Actions that need the member's attention elsewhere (the
  * title) run once the menu has closed and given focus back.
  */
 export function MoreMenu({ note, onRename, children }: MoreMenuProps) {
   const [moving, setMoving] = useState<DragSource | null>(null);
+  const { deleteNote } = useDelete();
   const afterClose = useRef<(() => void) | null>(null);
   /** What had focus when the menu opened: its button. */
   const trigger = useRef<HTMLElement | null>(null);
@@ -75,6 +83,16 @@ export function MoreMenu({ note, onRename, children }: MoreMenuProps) {
             Move to…
           </DropdownMenuItem>
           {children}
+          <DropdownMenuSeparator />
+          <DropdownMenuItem
+            variant="destructive"
+            onClick={() => {
+              afterClose.current = () => deleteNote(note.id);
+            }}
+          >
+            <Trash2 aria-hidden />
+            Delete
+          </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
       <MoveToSheet source={moving} onClose={() => setMoving(null)} />

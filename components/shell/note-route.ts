@@ -4,10 +4,17 @@ import { usePathname } from "next/navigation";
 import { useCallback, useMemo } from "react";
 
 const NOTES = "/notes";
+/** The Trash view's address. Note ids are UUIDs or hex hashes, so no note is ever named this. */
+export const TRASH_PATH = `${NOTES}/trash`;
 
-/** The note id a `/notes/<id>` path names, or `null` for `/notes` itself. */
+/** Whether `pathname` is the Trash view. */
+export function isTrashPathname(pathname: string): boolean {
+  return pathname === TRASH_PATH || pathname === `${TRASH_PATH}/`;
+}
+
+/** The note id a `/notes/<id>` path names, or `null` for `/notes` itself (and for the Trash view). */
 export function noteIdOfPath(pathname: string): string | null {
-  if (!pathname.startsWith(`${NOTES}/`)) return null;
+  if (!pathname.startsWith(`${NOTES}/`) || isTrashPathname(pathname)) return null;
   const segment = pathname.slice(NOTES.length + 1).split("/")[0];
   if (!segment) return null;
   try {
@@ -42,27 +49,34 @@ function go(path: string) {
 }
 
 export interface NoteRoute {
-  /** The note the URL names, or `null` on `/notes`. */
+  /** The note the URL names, or `null` on `/notes` and in the Trash. */
   noteId: string | null;
+  /** Whether the URL is the Trash view (`/notes/trash`). */
+  trash: boolean;
   /** Opens a note: a new history entry, so the browser's Back returns to what was open. */
   open: (id: string) => void;
-  /** Closes the note: back to the tree, through the history when the tree is what came before. */
+  /** Opens the Trash view, the same way. */
+  openTrash: () => void;
+  /** Closes the note (or the Trash): back to the tree, through the history when the tree is what came before. */
   close: () => void;
 }
 
 /**
  * The note open in the URL. `/notes/<id>` is a stable, deep-linkable address
  * for a note; it names the note by id, so renaming the note never changes it.
+ * `/notes/trash` is the Trash view, shown where a note would be.
  */
 export function useNoteRoute(): NoteRoute {
   const pathname = usePathname();
   const noteId = useMemo(() => noteIdOfPath(pathname), [pathname]);
+  const trash = isTrashPathname(pathname);
 
   const open = useCallback((id: string) => go(pathOfNote(id)), []);
+  const openTrash = useCallback(() => go(TRASH_PATH), []);
   const close = useCallback(() => {
     if (state().notepadFrom === NOTES) window.history.back();
     else go(NOTES);
   }, []);
 
-  return useMemo(() => ({ noteId, open, close }), [noteId, open, close]);
+  return useMemo(() => ({ noteId, trash, open, openTrash, close }), [noteId, trash, open, openTrash, close]);
 }

@@ -1,13 +1,13 @@
 "use client";
 
 import { ContextMenu as ContextMenuPrimitive } from "@base-ui/react/context-menu";
-import { FolderInput, FolderPlus, Pencil } from "lucide-react";
+import { FolderInput, FolderPlus, Pencil, Trash2 } from "lucide-react";
 import { useRef, useState, type MouseEvent, type ReactNode } from "react";
-import { DropdownMenuContent, DropdownMenuItem } from "@/components/ui/dropdown-menu";
+import { DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdown-menu";
 import type { TreeRow } from "@/lib/notebook-tree";
 
 /** What a row's menu offers. */
-export type RowAction = "new-folder" | "rename" | "move";
+export type RowAction = "new-folder" | "rename" | "move" | "delete";
 
 export interface RowMenuProps {
   rows: readonly TreeRow[];
@@ -37,7 +37,8 @@ export function openRowMenuFrom(element: HTMLElement) {
  * the list so a thousand rows don't carry a thousand menus: a context menu,
  * which opens where the pointer is (or where a finger is held), and whose
  * row is read off the right-clicked element. Notebooks take new folders;
- * folders are renamed, moved and given folders; notes are renamed and moved.
+ * folders are renamed, moved, given folders and deleted; notes are renamed,
+ * moved and deleted (to the Trash).
  * The chosen action runs once the menu has closed, so what it opens (a
  * field, a dialog) keeps the focus it takes; otherwise focus goes back to
  * what opened the menu.
@@ -113,6 +114,16 @@ export function RowMenu({ rows, disabled, onOpenChange, onAction, children }: Ro
             >
               <FolderInput aria-hidden />
               Move to…
+            </DropdownMenuItem>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem
+              variant="destructive"
+              onClick={() => {
+                pending.current = "delete";
+              }}
+            >
+              <Trash2 aria-hidden />
+              Delete
             </DropdownMenuItem>
           </>
         )}

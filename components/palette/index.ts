@@ -12,8 +12,9 @@
  *   notes, so searching works offline.
  * - Actions come from `usePaletteAction`: a component lists an action while it
  *   is mounted, so an action exists exactly when what handles it is on screen.
- *   The note editor registers the editing mode switch this way; Trash, history
- *   and share register "Go to Trash", "Open history" and "Share" as they land.
+ *   The note editor registers the editing mode switch this way, and the shell
+ *   "Go to Trash"; history and share register "Open history" and "Share" as
+ *   they land.
  */
 export { registerPaletteAction, usePaletteAction, type PaletteAction } from "./actions";
 export { CommandPalette, type CommandPaletteProps } from "./command-palette";

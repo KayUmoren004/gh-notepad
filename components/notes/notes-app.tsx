@@ -1,9 +1,12 @@
 "use client";
 
+import { Trash2 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { DESKTOP, NoteScreen, Sidebar, SidebarProvider, TopBar, useMediaQuery, useNoteRoute, useShortcuts, useSidebar, type ScreenPhase } from "@/components/shell";
 import { modifierLabel } from "@/components/shell/media";
-import { CommandPalette } from "@/components/palette";
+import { CommandPalette, usePaletteAction } from "@/components/palette";
+import { TrashView } from "@/components/trash";
+import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { NoteEditor } from "./note-editor";
 import { NotepadProvider, useNote, useNotepad, useSyncStatus } from "./notepad-provider";
@@ -13,6 +16,9 @@ export interface ShellMember {
   login: string;
   avatarUrl: string;
 }
+
+/** Stands for the Trash view where the note screen remembers what it shows; no note id looks like it. */
+const TRASH = "\u0000trash";
 
 /**
  * The notes screen: the sidebar's notebook tree and the note the URL names.
@@ -41,6 +47,8 @@ function Shell({ member }: { member: ShellMember }) {
   const [animate, setAnimate] = useState(true);
   const [screenPhase, setScreenPhase] = useState<ScreenPhase>("closed");
   const noteOpen = route.noteId !== null;
+  // A note or the Trash: what the note screen shows.
+  const screenOpen = noteOpen || route.trash;
 
   const show = useCallback(
     (id: string, { instant = false } = {}) => {
@@ -65,6 +73,13 @@ function Shell({ member }: { member: ShellMember }) {
     engine.requestSync();
     route.close();
   }, [engine, route]);
+  const openTrash = useCallback(
+    ({ instant = false } = {}) => {
+      setAnimate(!instant);
+      if (!route.trash) route.openTrash();
+    },
+    [route],
+  );
 
   const newNote = useCallback(() => create({ instant: true }), [create]);
   const toggleSidebar = useCallback(() => sidebar.toggle({ instant: true }), [sidebar]);
@@ -72,20 +87,22 @@ function Shell({ member }: { member: ShellMember }) {
   const search = useCallback(() => setPaletteOpen((open) => !open), []);
   useShortcuts({ newNote, toggleSidebar, search });
   const openFromPalette = useCallback((id: string) => show(id, { instant: true }), [show]);
+  usePaletteAction({ id: "go-to-trash", label: "Go to Trash", keywords: "deleted restore bin", icon: Trash2, run: () => openTrash({ instant: true }) });
 
-  // The note last opened stays on screen while a phone's note screen slides out.
-  const [lastNoteId, setLastNoteId] = useState(route.noteId);
-  if (route.noteId !== null && route.noteId !== lastNoteId) setLastNoteId(route.noteId);
-  const closing = !noteOpen && !desktop && animate && screenPhase !== "closed";
-  const viewedId = route.noteId ?? (closing ? lastNoteId : null);
+  // What was last on the note screen (a note's id, or "trash") stays there while a phone's note screen slides out.
+  const current = route.trash ? TRASH : route.noteId;
+  const [lastScreen, setLastScreen] = useState(current);
+  if (current !== null && current !== lastScreen) setLastScreen(current);
+  const closing = !screenOpen && !desktop && animate && screenPhase !== "closed";
+  const viewed = current ?? (closing ? lastScreen : null);
 
   // Under a settled note screen the tree goes invisible: it keeps its scroll position, takes no taps.
-  const treeCovered = !desktop && noteOpen && screenPhase === "open";
+  const treeCovered = !desktop && screenOpen && screenPhase === "open";
 
   return (
     <div className="flex h-full w-full">
       <div
-        inert={desktop ? sidebar.collapsed : noteOpen}
+        inert={desktop ? sidebar.collapsed : screenOpen}
         data-collapsed={sidebar.collapsed || undefined}
         data-instant={sidebar.instant || undefined}
         className={cn(
@@ -101,6 +118,8 @@ function Shell({ member }: { member: ShellMember }) {
           onOpen={show}
           onCreate={(options) => create(options)}
           onSearch={search}
+          trashOpen={route.trash}
+          onOpenTrash={(options) => openTrash(options)}
           className={cn(
             "md:transition-[translate,opacity] md:duration-(--duration-base) md:ease-out motion-reduce:md:transition-[opacity] in-data-[instant]:md:transition-none",
             sidebar.collapsed && "md:-translate-x-full md:opacity-0",
@@ -108,10 +127,12 @@ function Shell({ member }: { member: ShellMember }) {
         />
       </div>
 
-      <NoteScreen open={noteOpen} animate={!desktop && animate} onBack={back} onPhaseChange={setScreenPhase}>
-        {viewedId !== null ? (
+      <NoteScreen open={screenOpen} animate={!desktop && animate} onBack={back} onPhaseChange={setScreenPhase}>
+        {viewed === TRASH ? (
+          <TrashView onBack={back} />
+        ) : viewed !== null ? (
           // Keyed by note: the editor's per-note state (mode, title draft) starts afresh with each note.
-          <NoteView key={viewedId} id={viewedId} focusTitle={viewedId === createdId} onBack={back} />
+          <NoteView key={viewed} id={viewed} focusTitle={viewed === createdId} onBack={back} />
         ) : (
           <NothingOpen />
         )}
@@ -124,6 +145,7 @@ function Shell({ member }: { member: ShellMember }) {
 
 /** The note the URL names, or what stands in for it while sync looks, or when it never arrives. */
 function NoteView({ id, focusTitle, onBack }: { id: string; focusTitle: boolean; onBack: () => void }) {
+  const { store } = useNotepad();
   const note = useNote(id);
   const status = useSyncStatus();
   const title = note?.title;
@@ -136,6 +158,20 @@ function NoteView({ id, focusTitle, onBack }: { id: string; focusTitle: boolean;
     };
   }, [title]);
 
+  // Deleted elsewhere (another device, or with its folder) while open, or opened from an old link.
+  if (note?.trashed != null) {
+    return (
+      <div className="flex h-full flex-col">
+        <TopBar onBack={onBack} />
+        <div className="flex flex-1 flex-col items-center justify-center gap-3 px-6">
+          <p className="max-w-xs text-center text-sm text-pretty text-muted-foreground">&ldquo;{note.title}&rdquo; is in the Trash.</p>
+          <Button variant="secondary" size="sm" onClick={() => store.restoreNote(id)}>
+            Restore
+          </Button>
+        </div>
+      </div>
+    );
+  }
   if (note) return <NoteEditor noteId={id} focusTitle={focusTitle} onBack={onBack} />;
 
   // Until the first sync has had its say, the note may still be on its way.

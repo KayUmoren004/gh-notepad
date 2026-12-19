@@ -69,7 +69,7 @@ describe("trashItems", () => {
       [folder(".trash/Empty", "2026-11-09T09:00:00.000Z", "mira/team")],
     );
 
-    expect(items.map(({ key, noteCount }) => [key, noteCount])).toEqual([
+    expect(items.map((item) => [item.key, item.kind === "folder" ? item.noteCount : undefined])).toEqual([
       ["note:b", undefined],
       ["folder:mira/team:.trash/Empty", 0],
       ["note:a", undefined],

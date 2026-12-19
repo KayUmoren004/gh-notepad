@@ -4,7 +4,7 @@
  *
  * - `/notes/<id>` names the open note by id (`useNoteRoute`); opening a note
  *   is a history entry made with pushState, so the device store stays open
- *   and nothing is fetched.
+ *   and nothing is fetched. `/notes/trash` shows the Trash view there instead.
  * - Desktop (`DESKTOP`): the sidebar beside a centred editor, collapsible and
  *   remembered per device (`SidebarProvider`). Phone: the sidebar is the home
  *   screen and `NoteScreen` pushes the note over it.
@@ -20,7 +20,7 @@ export { Breadcrumb } from "./breadcrumb";
 export { NewFolderAction, NewFolderDialog, type FolderPlace, type NewFolderDialogProps } from "./folder-dialogs";
 export { DESKTOP, useMediaQuery } from "./media";
 export { MoveToSheet, type MoveToSheetProps } from "./move-to-sheet";
-export { noteIdOfPath, pathOfNote, useNoteRoute, type NoteRoute } from "./note-route";
+export { noteIdOfPath, pathOfNote, TRASH_PATH, useNoteRoute, type NoteRoute } from "./note-route";
 export { NoteScreen, type NoteScreenProps, type ScreenPhase } from "./note-screen";
 export { useShortcuts } from "./shortcuts";
 export { Sidebar, type SidebarProps } from "./sidebar";

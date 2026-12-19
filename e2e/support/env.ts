@@ -67,6 +67,15 @@ export const signOutMembers: Record<string, { first: string; second: string }> =
   phone: { first: "octo-signout-one-phone", second: "octo-signout-two-phone" },
 };
 
+/**
+ * Allowed members whose personal notebooks the Trash spec deletes from and
+ * restores to: one per test and Playwright project, since each test changes them.
+ */
+export const trashMembers: Record<string, { undo: string; view: string; swipe: string }> = {
+  desktop: { undo: "octo-trash-undo-desktop", view: "octo-trash-view-desktop", swipe: "octo-trash-swipe-desktop" },
+  phone: { undo: "octo-trash-undo-phone", view: "octo-trash-view-phone", swipe: "octo-trash-swipe-phone" },
+};
+
 /** Allowed members whose notes the share link spec publishes, one per Playwright project. */
 export const shareMembers: Record<string, string> = {
   desktop: "octo-share-desktop",
@@ -110,6 +119,7 @@ export const appEnv = {
     ...Object.values(signOutMembers).flatMap(({ first, second }) => [first, second]),
     ...Object.values(titleMembers),
     ...Object.values(shareMembers),
+    ...Object.values(trashMembers).flatMap(({ undo, view, swipe }) => [undo, view, swipe]),
   ].join(","),
   GITHUB_API_BASE_URL: fakeGitHubUrl,
   GITHUB_OAUTH_BASE_URL: fakeGitHubUrl,

@@ -6,6 +6,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent
 import { createPortal } from "react-dom";
 import { NotebookRowMenu } from "@/components/notebooks";
 import { useNotepad } from "@/components/notes/notepad-provider";
+import { useDelete } from "@/components/trash/use-delete";
 import { folderKey, formatNoteCount, type DragSource, type TreeRow } from "@/lib/notebook-tree";
 import { cn } from "@/lib/utils";
 import { NewFolderDialog, type FolderPlace } from "./folder-dialogs";
@@ -46,6 +47,7 @@ interface Creating extends FolderPlace {
  */
 export function NotebookTree({ rows, scroller, openId, onOpen, onToggle, onCreateIn }: NotebookTreeProps) {
   const { store } = useNotepad();
+  const { deleteNote, deleteFolder } = useDelete();
   const list = useRef<HTMLUListElement>(null);
   const desktop = useMediaQuery(DESKTOP);
   const rowHeight = desktop ? ROW_HEIGHT.desktop : ROW_HEIGHT.phone;
@@ -115,7 +117,10 @@ export function NotebookTree({ rows, scroller, openId, onOpen, onToggle, onCreat
   function act(row: TreeRow, action: RowAction) {
     if (action === "rename") setRenaming(row.key);
     else if (action === "move") setMoving(sourceOf(row));
-    else createIn(row);
+    else if (action === "delete") {
+      if (row.kind === "note") deleteNote(row.note.id);
+      else if (row.kind === "folder") deleteFolder(row.folder.notebook, row.folder.path);
+    } else createIn(row);
   }
 
   function commitRename(row: TreeRow, name: string) {

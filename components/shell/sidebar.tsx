@@ -1,7 +1,7 @@
 "use client";
 
 import { FileText, PanelLeftClose, Search, SquarePen, Trash2, type LucideIcon } from "lucide-react";
-import { useEffect, useMemo, useRef, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, type MouseEvent, type ReactNode } from "react";
 import { AccountMenu, type AccountMember } from "@/components/account/account-menu";
 import { InvitationsBanner, NewNotebookButton } from "@/components/notebooks";
 import { MigrationNotice } from "@/components/notes/migration-notice";
@@ -29,6 +29,10 @@ export interface SidebarProps {
   onCreate: (options?: { notebook?: string; instant?: boolean }) => void;
   /** Opens the command palette; without it the Search action is disabled. */
   onSearch?: () => void;
+  /** Whether the Trash view is open. */
+  trashOpen?: boolean;
+  /** Opens the Trash view; a keyboard activation is `instant`. Without it the Trash action is disabled. */
+  onOpenTrash?: (options: { instant: boolean }) => void;
   className?: string;
 }
 
@@ -47,7 +51,7 @@ function parseKeys(stored: string | null): string[] {
  * and the notebook tree. On a phone it is the home screen; on desktop it
  * sits beside the editor and can be collapsed.
  */
-export function Sidebar({ member, openId, onOpen, onCreate, onSearch, className }: SidebarProps) {
+export function Sidebar({ member, openId, onOpen, onCreate, onSearch, trashOpen = false, onOpenTrash, className }: SidebarProps) {
   const sidebar = useSidebar();
   const tagFilter = useTagFilter();
   const trees = useNotebookTrees({ tags: tagFilter.keys });
@@ -182,8 +186,12 @@ export function Sidebar({ member, openId, onOpen, onCreate, onSearch, className 
 
       <div className="flex shrink-0 flex-col gap-px border-t border-sidebar-border px-2 py-2 pb-safe">
         <TagsSection filter={tagFilter} />
-        {/* TODO(#12): Trash fills this; until then it is a disabled placeholder. */}
-        <SidebarAction icon={Trash2} disabled>
+        <SidebarAction
+          icon={Trash2}
+          disabled={!onOpenTrash}
+          current={trashOpen}
+          onClick={(event) => onOpenTrash?.({ instant: event.detail === 0 })}
+        >
           Trash
         </SidebarAction>
       </div>
@@ -204,21 +212,28 @@ export function SidebarAction({
   icon: Icon,
   hint,
   disabled,
+  current,
   onClick,
   children,
 }: {
   icon: LucideIcon;
   hint?: string;
   disabled?: boolean;
-  onClick?: () => void;
+  /** What it opens is on screen now. */
+  current?: boolean;
+  onClick?: (event: MouseEvent<HTMLButtonElement>) => void;
   children: ReactNode;
 }) {
   return (
     <button
       type="button"
       disabled={disabled}
+      aria-current={current ? "page" : undefined}
       onClick={onClick}
-      className="pressable flex h-11 w-full items-center gap-2 rounded-md px-2 text-left text-base text-muted-foreground outline-none hover:bg-sidebar-accent/60 hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-ring/50 disabled:opacity-40 md:h-7 md:text-sm"
+      className={cn(
+        "pressable flex h-11 w-full items-center gap-2 rounded-md px-2 text-left text-base text-muted-foreground outline-none hover:bg-sidebar-accent/60 hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-ring/50 disabled:opacity-40 md:h-7 md:text-sm",
+        current && "bg-sidebar-accent text-sidebar-accent-foreground",
+      )}
     >
       <Icon aria-hidden className="size-4 shrink-0" />
       <span className="truncate">{children}</span>
