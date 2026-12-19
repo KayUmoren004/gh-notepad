@@ -1,3 +1,4 @@
+import { formatNumber } from "@/lib/format";
 import type { FileChange } from "@/lib/remote";
 
 /** The version of a note a push carries. */
@@ -42,7 +43,7 @@ export function planBatches(units: readonly ChangeUnit[], limit: number): Batch[
   let current: Batch | null = null;
   for (const unit of joinSharingPaths(units)) {
     if (unit.changes.length > limit) {
-      throw new Error(`${count(unit.changes.length)} changes must land together, but a commit holds at most ${count(limit)}`);
+      throw new Error(`${formatNumber(unit.changes.length)} changes must land together, but a commit holds at most ${formatNumber(limit)}`);
     }
     if (!current || current.changes.length + unit.changes.length > limit) {
       current = { notes: [], folders: [], removed: { notes: [], folders: [] }, changes: [] };
@@ -63,15 +64,9 @@ export function batchMessage(message: string, index: number, total: number): str
   const end = message.indexOf("\n");
   const subject = end === -1 ? message : message.slice(0, end);
   const rest = end === -1 ? "" : message.slice(end);
-  return `${subject} (${count(index)} of ${count(total)})${rest}`;
+  return `${subject} (${formatNumber(index)} of ${formatNumber(total)})${rest}`;
 }
 
-const numbers = new Intl.NumberFormat("en-US");
-
-/** A count as a commit message or the UI shows it: `1,234`. */
-export function count(n: number): string {
-  return numbers.format(n);
-}
 
 /** Units sharing a path merged into one, at the position of the first; the rest kept as they are. */
 function joinSharingPaths(units: readonly ChangeUnit[]): ChangeUnit[] {

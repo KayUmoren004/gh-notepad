@@ -1,6 +1,7 @@
 import type { FolderMove, FolderRecord, SyncRecord } from "@/lib/device-store";
+import { formatCount, formatNumber } from "@/lib/format";
 import { folderKeepPath, folderName, isInFolder, isInsideOrSelf, isTrashPath, movedPath, titleOfPath } from "@/lib/notebook-format";
-import { count, type ChangeUnit } from "./batches";
+import { type ChangeUnit } from "./batches";
 
 /** What a push removes for good: notes and folders deleted from the Trash, each still in the notebook at its base. */
 export interface Deletions {
@@ -54,9 +55,9 @@ export function trashMessage(
     const looseNotes = deletions.notes.filter((record) => !topFolders.some((path) => isInFolder(record.path, path)));
     if (looseNotes.length === 1 && topFolders.length === 0) return `Remove "${titleOfPath(looseNotes[0].path)}" from Trash`;
     if (topFolders.length === 1 && looseNotes.length === 0) return `Remove "${folderName(topFolders[0])}" from Trash`;
-    if (looseNotes.length === 0) return `Remove ${count(topFolders.length)} folders from Trash`;
-    if (topFolders.length === 0) return `Remove ${count(looseNotes.length)} ${looseNotes.length === 1 ? "note" : "notes"} from Trash`;
-    return `Remove ${count(looseNotes.length + topFolders.length)} items from Trash`;
+    if (looseNotes.length === 0) return `Remove ${formatNumber(topFolders.length)} folders from Trash`;
+    if (topFolders.length === 0) return `Remove ${formatCount(looseNotes.length, "note")} from Trash`;
+    return `Remove ${formatNumber(looseNotes.length + topFolders.length)} items from Trash`;
   }
 
   if (moves.length === 1) {
@@ -74,7 +75,7 @@ export function trashMessage(
   }
   if (moves.length > 0 || folders.length > 0 || dirty.length === 0) return null;
 
-  if (dirty.every(isTrashing)) return dirty.length === 1 ? `Delete "${titleOfPath(dirty[0].path)}"` : `Delete ${count(dirty.length)} notes`;
-  if (dirty.every(isRestoring)) return dirty.length === 1 ? `Restore "${titleOfPath(dirty[0].path)}"` : `Restore ${count(dirty.length)} notes`;
+  if (dirty.every(isTrashing)) return dirty.length === 1 ? `Delete "${titleOfPath(dirty[0].path)}"` : `Delete ${formatNumber(dirty.length)} notes`;
+  if (dirty.every(isRestoring)) return dirty.length === 1 ? `Restore "${titleOfPath(dirty[0].path)}"` : `Restore ${formatNumber(dirty.length)} notes`;
   return null;
 }

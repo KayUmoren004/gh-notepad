@@ -14,6 +14,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { deleteDeviceData, unsyncedNotes, type Account, type UnsyncedNote } from "@/lib/device-store";
+import { formatCount, formatNumber } from "@/lib/format";
 
 /** The titles named in the warning; the rest are counted. */
 const TITLES_SHOWN = 5;
@@ -136,9 +137,7 @@ function UnsyncedNotes({ notes }: { notes: UnsyncedNote[] }) {
   return (
     <>
       <p>
-        {count === 1
-          ? "1 note has changes that haven't synced to GitHub:"
-          : `${count.toLocaleString()} notes have changes that haven't synced to GitHub:`}
+        {formatCount(count, "note")} {count === 1 ? "has" : "have"} changes that haven&apos;t synced to GitHub:
       </p>
       <ul className="my-2 list-disc space-y-0.5 pl-5 text-left text-foreground">
         {shown.map((note) => (
@@ -149,7 +148,7 @@ function UnsyncedNotes({ notes }: { notes: UnsyncedNote[] }) {
             </span>
           </li>
         ))}
-        {more > 0 && <li className="list-none text-muted-foreground">and {more.toLocaleString()} more</li>}
+        {more > 0 && <li className="list-none text-muted-foreground">and {formatNumber(more)} more</li>}
       </ul>
       <p>Removing {count === 1 ? "it" : "them"} from this device loses those changes.</p>
     </>

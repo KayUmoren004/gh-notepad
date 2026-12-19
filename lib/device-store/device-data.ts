@@ -1,3 +1,4 @@
+import { compareNatural } from "@/lib/format";
 import { deleteDatabase, type DatabaseOptions } from "./database";
 import { openDeviceStore as openStoreOnDevice, type Account, type DeviceStore, type DeviceStoreOptions } from "./store";
 
@@ -89,7 +90,7 @@ export async function unsyncedNotes(account: Account, options: DatabaseOptions =
     return [...store.getState().notes.values()]
       .filter((note) => !note.synced)
       .map(({ id, title }) => ({ id, title }))
-      .sort((a, b) => a.title.localeCompare(b.title, undefined, { numeric: true, sensitivity: "base" }));
+      .sort((a, b) => compareNatural(a.title, b.title));
   } finally {
     if (opened) await store.close();
   }

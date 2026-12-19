@@ -1,7 +1,6 @@
+import { formatCount } from "@/lib/format";
 import type { EditingSession } from "@/lib/history";
 
-const numbers = new Intl.NumberFormat();
-const plural = new Intl.PluralRules("en");
 const time = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
 const sameYear = new Intl.DateTimeFormat(undefined, { weekday: "short", day: "numeric", month: "short" });
 const otherYear = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short", year: "numeric" });
@@ -31,12 +30,12 @@ export function whenLabel(iso: string, now = new Date()): string {
 
 /** "1 change", "3 changes", "1,024 changes". */
 export function changesLabel(count: number): string {
-  return `${numbers.format(count)} ${plural.select(count) === "one" ? "change" : "changes"}`;
+  return formatCount(count, "change");
 }
 
 /** "13 unchanged lines" for a folded gap in a diff. */
 export function hiddenLinesLabel(count: number): string {
-  return `${numbers.format(count)} unchanged ${plural.select(count) === "one" ? "line" : "lines"}`;
+  return formatCount(count, "unchanged line");
 }
 
 /** The session's label in the list: when its last version was made, and how many it holds. */

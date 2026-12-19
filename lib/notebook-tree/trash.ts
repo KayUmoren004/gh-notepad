@@ -1,3 +1,4 @@
+import { compareNatural } from "@/lib/format";
 import { folderName, folderOfPath, isInFolder, isTrashPath, originalPath } from "@/lib/notebook-format";
 
 /** A note as the device store shows it, with the fields the Trash reads. */
@@ -74,7 +75,6 @@ export function trashItems(notes: Iterable<TrashNoteInput>, folders: Iterable<Tr
     });
   }
 
-  const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
   const time = (item: TrashItem) => (item.trashed ? Date.parse(item.trashed) || 0 : 0);
-  return items.sort((a, b) => time(b) - time(a) || collator.compare(a.name, b.name) || a.key.localeCompare(b.key));
+  return items.sort((a, b) => time(b) - time(a) || compareNatural(a.name, b.name) || a.key.localeCompare(b.key));
 }

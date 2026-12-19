@@ -3,6 +3,7 @@
 import { ChevronDown, ChevronRight, Ellipsis, FileText, Folder, FolderOpen, Notebook } from "lucide-react";
 import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
 import { NotebookRowMenu } from "@/components/notebooks";
+import { formatNumber } from "@/lib/format";
 import { formatNoteCount, type TreeRow } from "@/lib/notebook-tree";
 import { cn } from "@/lib/utils";
 import type { TreeDrag } from "./tree-drag";
@@ -11,8 +12,6 @@ import { openRowMenuFrom } from "./tree-row-menu";
 /** Folders keep indenting this deep, then stop: a path 12 folders deep still leaves room for its names. */
 const MAX_INDENT_DEPTH = 6;
 const INDENT_PX = 14;
-
-const number = new Intl.NumberFormat("en");
 
 /** One row of the notebook tree: a notebook, folder or note, its rename field in place, and its "…". */
 export function TreeRowView({
@@ -127,7 +126,7 @@ export function TreeRowView({
           </span>
           {count !== null && (
             <span aria-hidden className="shrink-0 text-xs text-muted-foreground/70 tabular-nums">
-              {number.format(count)}
+              {formatNumber(count)}
             </span>
           )}
         </button>

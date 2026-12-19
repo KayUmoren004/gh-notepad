@@ -1,3 +1,5 @@
+import { compareNatural } from "@/lib/format";
+
 /** The fields of a note tags read; `Note` from the device store satisfies it. */
 export interface TaggedNote {
   id: string;
@@ -25,8 +27,7 @@ export interface TagIndex {
   byKey: ReadonlyMap<string, TagEntry>;
 }
 
-const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
-const byName = (a: TagEntry, b: TagEntry) => collator.compare(a.name, b.name) || a.name.localeCompare(b.name);
+const byName = (a: TagEntry, b: TagEntry) => compareNatural(a.name, b.name) || a.name.localeCompare(b.name);
 
 /** A tag as typed, made presentable: trimmed, with runs of whitespace collapsed to one space. `""` for nothing. */
 export function normalizeTag(raw: string): string {

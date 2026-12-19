@@ -2,6 +2,7 @@
 
 import { X } from "lucide-react";
 import { useId, useRef, useState, type KeyboardEvent } from "react";
+import { formatNumber } from "@/lib/format";
 import { formatNoteCount } from "@/lib/notebook-tree";
 import { cleanTags, normalizeTag, tagKey } from "@/lib/tags";
 import { cn } from "@/lib/utils";
@@ -9,8 +10,6 @@ import { useNote, useNotepad, useTagIndex } from "./notepad-provider";
 
 /** How many existing tags the list under the field offers at once. */
 const SUGGESTIONS = 8;
-const number = new Intl.NumberFormat("en");
-
 /**
  * A note's tags, under its title: a chip per tag with a way to remove it, and
  * a field to add more. Typing offers the tags already in use, Enter or a comma
@@ -193,7 +192,7 @@ export function TagField({ noteId, className }: { noteId: string; className?: st
               >
                 <span className="min-w-0 flex-1 truncate">{tag.name}</span>
                 <span aria-hidden className="shrink-0 text-xs text-muted-foreground tabular-nums">
-                  {number.format(tag.count)}
+                  {formatNumber(tag.count)}
                 </span>
               </li>
             ))}

@@ -3,6 +3,7 @@
 import { X } from "lucide-react";
 import { useState, useSyncExternalStore } from "react";
 import { Button } from "@/components/ui/button";
+import { formatCount } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { useNotepad } from "./notepad-provider";
 
@@ -27,7 +28,7 @@ export function MigrationNotice({ className }: { className?: string }) {
       <div className="flex items-start gap-2">
         <div className="flex min-w-0 flex-1 flex-col gap-1">
           <h2 id="migration-notice-title" className="font-medium text-foreground">
-            {count === 1 ? "1 old note couldn't be converted" : `${count} old notes couldn't be converted`}
+            {formatCount(count, "old note")} couldn&apos;t be converted
           </h2>
           <p className="text-muted-foreground">
             {count === 1

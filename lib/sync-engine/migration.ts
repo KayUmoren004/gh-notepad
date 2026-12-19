@@ -1,4 +1,5 @@
 import type { PullChange, SyncRecord } from "@/lib/device-store";
+import { formatCount } from "@/lib/format";
 import { migrateV1, type TextFile } from "@/lib/notebook-format";
 import { MAX_COMMIT_MESSAGE, type FileChange } from "@/lib/remote";
 import type { ChangeUnit } from "./batches";
@@ -97,7 +98,7 @@ export function migrationUnits(migration: PendingMigration, units: readonly Chan
 function commitMessage(skipped: readonly SkippedFile[]): string {
   let message = "Convert v1 notes to Markdown";
   if (skipped.length === 0) return message;
-  const files = skipped.length === 1 ? "1 file" : `${skipped.length} files`;
+  const files = formatCount(skipped.length, "file");
   message += `\n\nLeft out ${files} that couldn't be read; this notebook's history keeps them:`;
   for (const [index, { path, reason }] of skipped.entries()) {
     const line = `\n- ${path}: ${reason}`;
