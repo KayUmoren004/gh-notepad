@@ -52,7 +52,7 @@ export function NoteEditor({
   const note = useNote(noteId);
   const { login } = store.account;
   const article = useRef<HTMLElement>(null);
-  const title = useRef<HTMLInputElement>(null);
+  const title = useRef<HTMLTextAreaElement>(null);
   const body = useRef<BodyHandle | null>(null);
   // What the member is typing into the title: the stored title is sanitised, and mustn't fight the keyboard.
   const [titleDraft, setTitleDraft] = useState<string | null>(null);
@@ -78,6 +78,15 @@ export function NoteEditor({
     if (titleDraft !== null || !input || document.activeElement !== input) return;
     input.select();
   }, [storedTitle, titleDraft]);
+
+  // The title wraps to show all of itself; `field-sizing: content` grows its field, and where a browser lacks it, this does.
+  const shownTitle = titleDraft ?? storedTitle;
+  useLayoutEffect(() => {
+    const field = title.current;
+    if (!field || CSS.supports("field-sizing", "content")) return;
+    field.style.height = "auto";
+    field.style.height = `${field.scrollHeight}px`;
+  }, [shownTitle]);
 
   function switchMode(next: EditingMode) {
     if (next === mode) return;
@@ -143,14 +152,17 @@ export function NoteEditor({
       <div className="flex min-h-0 flex-1">
       <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain pb-safe">
         <div className="mx-auto flex w-full max-w-2xl flex-col gap-4 px-6 pt-3 pb-24 md:pt-14">
-          <input
+          {/* A textarea so a long title wraps in full; it stays one line of text: Enter moves to the body, pasted line breaks become spaces. */}
+          <textarea
             ref={title}
             aria-label="Title"
             placeholder="Untitled"
+            rows={1}
             value={titleDraft ?? note.title}
             onChange={(event) => {
-              setTitleDraft(event.currentTarget.value);
-              store.rename(noteId, event.currentTarget.value);
+              const value = event.currentTarget.value.replace(/[\r\n]+/g, " ");
+              setTitleDraft(value);
+              store.rename(noteId, value);
             }}
             onBlur={() => setTitleDraft(null)}
             onKeyDown={(event) => {
@@ -161,7 +173,7 @@ export function NoteEditor({
             }}
             enterKeyHint="next"
             autoComplete="off"
-            className="w-full min-w-0 bg-transparent text-3xl font-semibold tracking-tight text-foreground outline-none placeholder:text-muted-foreground"
+            className="field-sizing-content w-full min-w-0 resize-none overflow-hidden bg-transparent text-3xl font-semibold tracking-tight wrap-anywhere text-foreground outline-none placeholder:text-muted-foreground"
           />
           <TagField noteId={noteId} className="-mt-2" />
           {images.element}
