@@ -50,6 +50,16 @@ export class RemoteError extends Error {
   }
 }
 
+/** Whether a call failed because the app's server couldn't be reached: worth trying again once back online. */
+export function isOffline(error: unknown): boolean {
+  return error instanceof RemoteError && error.kind === "offline";
+}
+
+/** What to tell the member about a failed call: its own message, or `fallback` when it has none. */
+export function problemOf(error: unknown, fallback: string): string {
+  return error instanceof Error && error.message ? error.message : fallback;
+}
+
 export type CommitResult =
   | { status: "committed"; commit: string; blobs: Record<string, string> }
   /** Someone else committed first; nothing was written. */

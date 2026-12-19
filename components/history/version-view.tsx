@@ -20,6 +20,7 @@ import type { Version } from "@/lib/history";
 import { whenLabel } from "./format";
 import { LineDiff } from "./line-diff";
 import { Notice } from "./notice";
+import { isOffline } from "@/lib/remote";
 import type { History } from "./use-history";
 import { VersionPreview } from "./version-preview";
 
@@ -52,8 +53,7 @@ export function VersionView({
       },
       (error: unknown) => {
         if (cancelled) return;
-        const offline = error instanceof Error && "kind" in error && error.kind === "offline";
-        setLoaded({ status: offline ? "offline" : "failed" });
+        setLoaded({ status: isOffline(error) ? "offline" : "failed" });
       },
     );
     return () => {

@@ -7,6 +7,8 @@
  */
 export {
   createRemote,
+  isOffline,
+  problemOf,
   RemoteError,
   type CommitResult,
   type Remote,

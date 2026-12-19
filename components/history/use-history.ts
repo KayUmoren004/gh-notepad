@@ -5,7 +5,7 @@ import { useNotepad } from "@/components/notes/notepad-provider";
 import type { Note } from "@/lib/device-store";
 import { groupSessions, type EditingSession, type Version } from "@/lib/history";
 import { readNote } from "@/lib/notebook-format";
-import { RemoteError } from "@/lib/remote";
+import { isOffline } from "@/lib/remote";
 import { useOnline } from "./use-online";
 
 export type HistoryState =
@@ -70,7 +70,7 @@ export function useHistory(note: Note, open: boolean): History {
         if (!cancelled) setState({ kind: "ready", sessions: groupSessions(versions) });
       } catch (error) {
         if (cancelled) return;
-        if (error instanceof RemoteError && error.kind === "offline") setState({ kind: "offline", sessions: known });
+        if (isOffline(error)) setState({ kind: "offline", sessions: known });
         else setState({ kind: "failed", sessions: known, message: "History couldn't be loaded" });
       }
     }

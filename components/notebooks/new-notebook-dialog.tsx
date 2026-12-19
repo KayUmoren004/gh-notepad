@@ -9,7 +9,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from "@/components/ui/input";
 import { notebookId } from "@/lib/device-store";
 import { checkNotebookName } from "@/lib/notebook-format";
-import { RemoteError } from "@/lib/remote";
+import { problemOf, RemoteError } from "@/lib/remote";
 import { cn } from "@/lib/utils";
 
 /**
@@ -95,9 +95,7 @@ export function NewNotebookDialog({
       setFailure(
         taken
           ? `You already have a repository named ${slug}`
-          : error instanceof Error
-            ? error.message
-            : "The notebook couldn't be created",
+          : problemOf(error, "The notebook couldn't be created"),
       );
     } finally {
       setCreating(false);

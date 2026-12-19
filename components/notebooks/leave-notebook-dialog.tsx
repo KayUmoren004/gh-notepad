@@ -13,6 +13,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
+import { problemOf } from "@/lib/remote";
 
 /**
  * Confirms leaving a shared notebook, then gives up the member's access on
@@ -45,7 +46,7 @@ export function LeaveNotebookDialog({
     try {
       await remote.leaveNotebook({ owner: notebook.owner, repo: notebook.repo });
     } catch (error) {
-      setFailure(error instanceof Error ? error.message : "Leaving didn't work");
+      setFailure(problemOf(error, "Leaving didn't work"));
       setLeaving(false);
       return;
     }

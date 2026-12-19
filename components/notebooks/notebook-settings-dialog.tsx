@@ -8,7 +8,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from "@/components/ui/input";
 import { formatNumber } from "@/lib/format";
 import { sameLogin, usernameToInvite } from "@/lib/notebook-format";
-import { RemoteError, type Collaborator, type NotebookInvitation, type NotebookRepository } from "@/lib/remote";
+import { problemOf, RemoteError, type Collaborator, type NotebookInvitation, type NotebookRepository } from "@/lib/remote";
 import { cn } from "@/lib/utils";
 
 type People =
@@ -57,7 +57,7 @@ export function NotebookSettingsDialog({
         if (!cancelled) setAnswer({ request, people: { state: "loaded", collaborators, invitations } });
       },
       (error: unknown) => {
-        const message = error instanceof Error ? error.message : "Couldn't load";
+        const message = problemOf(error, "Couldn't load");
         if (!cancelled) setAnswer({ request, people: { state: "failed", message } });
       },
     );
@@ -276,7 +276,7 @@ function PersonRow({ person }: { person: Person }) {
     try {
       await person.action.run();
     } catch (error) {
-      setFailure(error instanceof Error ? error.message : "That didn't work");
+      setFailure(problemOf(error, "That didn't work"));
       setBusy(false);
     }
   }
