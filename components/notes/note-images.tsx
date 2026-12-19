@@ -84,8 +84,8 @@ export function useNoteImages(note: Note | undefined): NoteImages {
       if (!path) return src;
       const device = store.attachmentSrc(notebook, path);
       if (device) return device;
-      const location = store.sync.notebook(notebook);
-      return location?.branch ? attachmentUrl({ ...location, branch: location.branch }, path) : src;
+      const location = store.notebookRef(notebook);
+      return location ? attachmentUrl(location, path) : src;
     },
     [store, notebook],
   );

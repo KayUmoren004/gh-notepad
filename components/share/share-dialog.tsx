@@ -94,9 +94,9 @@ export function ShareDialog({ noteId, open, onOpenChange }: ShareDialogProps) {
     setProblem(null);
     setPhase("stopping");
     try {
-      const location = store.sync.notebook(note.notebook);
-      if (!location?.branch) throw new Error("This notebook hasn't synced yet");
-      await remote.revokeShare({ owner: location.owner, repo: location.repo, branch: location.branch }, note.share);
+      const location = store.notebookRef(note.notebook);
+      if (!location) throw new Error("This notebook hasn't synced yet");
+      await remote.revokeShare(location, note.share);
       store.setShare(noteId, null);
       engine.requestSync();
     } catch (error) {
