@@ -101,7 +101,7 @@ export function Sidebar({ member, openId, onOpen, onCreate, onSearch, trashOpen 
             aria-label="Hide sidebar"
             title={`Hide sidebar (${hint}\\)`}
             className="hidden text-muted-foreground md:inline-flex"
-            onClick={() => sidebar.toggle()}
+            onClick={(event) => sidebar.toggle({ instant: event.detail === 0 })}
           >
             <PanelLeftClose aria-hidden />
           </Button>

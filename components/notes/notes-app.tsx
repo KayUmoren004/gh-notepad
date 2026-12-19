@@ -2,7 +2,7 @@
 
 import { Trash2 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
-import { DESKTOP, NoteScreen, Sidebar, SidebarProvider, TopBar, useMediaQuery, useNoteRoute, useShortcuts, useSidebar, type ScreenPhase } from "@/components/shell";
+import { DESKTOP, NoteScreen, Sidebar, SidebarProvider, TopBar, useMediaQuery, useNoteRoute, useShortcuts, useSidebar, type BackHandler, type ScreenPhase } from "@/components/shell";
 import { modifierLabel } from "@/components/shell/media";
 import { CommandPalette, usePaletteAction } from "@/components/palette";
 import { TrashView } from "@/components/trash";
@@ -68,8 +68,8 @@ function Shell({ member }: { member: ShellMember }) {
     },
     [store, show],
   );
-  const back = useCallback(() => {
-    setAnimate(true);
+  const back = useCallback(({ instant = false }: { instant?: boolean } = {}) => {
+    setAnimate(!instant);
     engine.requestSync();
     route.close();
   }, [engine, route]);
@@ -144,7 +144,7 @@ function Shell({ member }: { member: ShellMember }) {
 }
 
 /** The note the URL names, or what stands in for it while sync looks, or when it never arrives. */
-function NoteView({ id, focusTitle, onBack }: { id: string; focusTitle: boolean; onBack: () => void }) {
+function NoteView({ id, focusTitle, onBack }: { id: string; focusTitle: boolean; onBack: BackHandler }) {
   const { store } = useNotepad();
   const note = useNote(id);
   const status = useSyncStatus();

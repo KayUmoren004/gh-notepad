@@ -29,7 +29,8 @@ export interface HistoryPanelProps {
   open: boolean;
   /** Opened or closed from the keyboard: no animation. */
   instant?: boolean;
-  onClose: () => void;
+  /** Closes the panel; from the keyboard (`instant`), without the slide. */
+  onClose: (options?: { instant?: boolean }) => void;
   /** Where the preview loads images from, as the editor does. */
   imageSrc?: (src: string) => string;
 }
@@ -118,7 +119,7 @@ export function HistoryPanel({ note, open, instant = false, onClose, imageSrc }:
       data-instant={instant || undefined}
       className={cn(
         "fixed inset-0 z-40 flex translate-x-(--push-offset) flex-col bg-background opacity-0",
-        "transition-[translate,opacity] duration-(--duration-enter) ease-out data-[instant]:transition-none",
+        "transition-[translate,opacity] duration-(--duration-enter) ease-drawer data-[instant]:transition-none",
         "data-[shown]:translate-x-0 data-[shown]:opacity-100",
       )}
     >
@@ -137,7 +138,7 @@ function HistoryContent({
 }: {
   note: Note;
   desktop: boolean;
-  onClose: () => void;
+  onClose: HistoryPanelProps["onClose"];
   imageSrc?: (src: string) => string;
 }) {
   const history = useHistory(note, true);
@@ -153,7 +154,7 @@ function HistoryContent({
     if (event.key !== "Escape" || event.defaultPrevented) return;
     event.preventDefault();
     if (view.kind === "version") setView({ kind: "list" });
-    else onClose();
+    else onClose({ instant: true });
   }
 
   const back = useCallback(() => setView({ kind: "list" }), []);
@@ -165,7 +166,7 @@ function HistoryContent({
           <h2 ref={heading} tabIndex={-1} className="min-w-0 flex-1 truncate text-sm font-medium outline-none">
             History
           </h2>
-          <Button variant="ghost" size="icon-sm" aria-label="Close history" title="Close history" className="text-muted-foreground" onClick={onClose}>
+          <Button variant="ghost" size="icon-sm" aria-label="Close history" title="Close history" className="text-muted-foreground" onClick={(event) => onClose({ instant: event.detail === 0 })}>
             <X aria-hidden />
           </Button>
         </header>
