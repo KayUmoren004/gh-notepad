@@ -38,8 +38,8 @@ import { ApiFailure, done, invalid, jsonBody, pathSegments, reply, routeHandler,
  *   POST   /api/notebooks/:owner/:repo/invitations { username }  → 201 | 200 InviteResponse
  *   DELETE /api/notebooks/:owner/:repo/invitations/:id           → 204                    cancel an invitation
  *   POST   /api/notebooks/:owner/:repo/leave                     → 204                    remove your own access
- *   GET    /api/invitations                                      → InvitationsResponse    the member's own
- *   POST   /api/invitations/:id/accept                           → 204
+ *   GET    /api/invitations                                      → InvitationsResponse    the member's own, to notebooks
+ *   POST   /api/invitations/:id/accept                           → 204                    404 unless it is to a notebook
  */
 export interface SharedNotebooksApi {
   handle: (request: NextRequest) => Promise<Response>;
@@ -168,13 +168,22 @@ export function createSharedNotebooksApi({ appUrl, activeSession, github }: Shar
   async function invitationsRoute(request: NextRequest, context: RouteContext, path: string[]): Promise<Response> {
     const { gitHub } = await signedIn(context);
 
+    // Only invitations to notebooks are the app's to offer or accept: one to any other repository is left for
+    // github.com, so nothing unrelated is ever accepted from here (ADR 0004).
+    const notebookInvitations = async () =>
+      (await gitHub.listMyInvitations()).filter((invitation) => invitation.markedAsNotebook);
+
     if (path.length === 0 && request.method === "GET") {
-      const listed: InvitationsResponse = { invitations: await gitHub.listMyInvitations() };
+      const listed: InvitationsResponse = { invitations: await notebookInvitations() };
       return reply(listed);
     }
 
     if (path.length === 2 && path[1] === "accept" && request.method === "POST") {
-      await gitHub.acceptInvitation(invitationId(path[0]));
+      const id = invitationId(path[0]);
+      if (!(await notebookInvitations()).some((invitation) => invitation.id === id)) {
+        throw new ApiFailure(404, "not_found", "You have no invitation to a notebook by that id");
+      }
+      await gitHub.acceptInvitation(id);
       return done();
     }
 

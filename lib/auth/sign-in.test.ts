@@ -52,6 +52,7 @@ function browser(auth: Auth) {
     signOut: (origin = appUrl) =>
       send(auth.signOut, `${appUrl}/api/auth/logout`, { method: "POST", headers: { origin } }),
     session: () => auth.readSession(jar),
+    rememberedMember: () => auth.rememberedMember(jar),
   };
 }
 
@@ -117,8 +118,15 @@ describe("signing in with GitHub", () => {
 });
 
 describe("signing in by invitation to one of the owner's notebooks", () => {
-  /** A shared notebook: a repository tagged with the notebook topic. */
-  const notebook = { topics: ["gh-notepad-notebook"], files: { "README.md": "# notebook\n" } };
+  /**
+   * A shared notebook as the app creates it: tagged with the notebook topic, and carrying the description the app
+   * gives it, which is all GitHub shows an invitee of a repository before they accept.
+   */
+  const notebook = {
+    description: "A shared notebook, kept by gh-notepad",
+    topics: ["gh-notepad-notebook"],
+    files: { "README.md": "# notebook\n" },
+  };
 
   async function signIn(github: FakeGitHub, auth: Auth, login: string) {
     const visitor = browser(auth);
@@ -126,7 +134,7 @@ describe("signing in by invitation to one of the owner's notebooks", () => {
     return { location: response.headers.get("location"), session: await visitor.session() };
   }
 
-  it("lets in a stranger with a pending invitation, accepting it so they land in the notebook", async () => {
+  it("lets in a stranger with a pending invitation to an owner's notebook, leaving it for them to accept in the app", async () => {
     const { github, auth } = setUp();
     github.addRepo({ owner: "octo-owner", name: "book-club", ...notebook });
     github.invite("octo-owner", "book-club", "octo-stranger");
@@ -135,8 +143,21 @@ describe("signing in by invitation to one of the owner's notebooks", () => {
 
     expect(location).toBe(`${appUrl}/notes`);
     expect(session?.member).toMatchObject({ login: "octo-stranger" });
-    expect(github.collaborators("octo-owner", "book-club")).toEqual(["octo-stranger"]);
-    expect(github.invitations("octo-owner", "book-club")).toEqual([]);
+    expect(github.invitations("octo-owner", "book-club")).toHaveLength(1);
+    expect(github.collaborators("octo-owner", "book-club")).toEqual([]);
+  });
+
+  it("neither lets in nor accepts an owner's invitation to a repository that isn't a notebook", async () => {
+    const { github, auth } = setUp();
+    github.addRepo({ owner: "octo-owner", name: "some-code", description: "Code", files: { "main.ts": "" } });
+    github.invite("octo-owner", "some-code", "octo-stranger");
+
+    const { location, session } = await signIn(github, auth, "octo-stranger");
+
+    expect(location).toBe(`${appUrl}/invite-only?login=octo-stranger`);
+    expect(session).toBeNull();
+    expect(github.invitations("octo-owner", "some-code")).toHaveLength(1);
+    expect(github.collaborators("octo-owner", "some-code")).toEqual([]);
   });
 
   it("lets in a stranger who already accepted an invitation", async () => {
@@ -265,9 +286,11 @@ describe("the session", () => {
     expect(token).toBeDefined();
     expect(await response.text()).not.toContain(token);
     const cookies = visitor.jar.all();
-    expect(cookies).toHaveLength(1);
-    expect(cookies[0].value).not.toContain(token);
-    expect(cookies[0].attributes).toEqual(expect.arrayContaining(["httponly", "secure", "samesite=lax", "path=/"]));
+    expect(cookies.map(({ name }) => name).sort()).toEqual(["gh-notepad-member", "gh-notepad-session"]);
+    for (const cookie of cookies) {
+      expect(cookie.value).not.toContain(token);
+      expect(cookie.attributes).toEqual(expect.arrayContaining(["httponly", "secure", "samesite=lax", "path=/"]));
+    }
     expect((await visitor.session())?.github.accessToken).toBe(token);
   });
 
@@ -280,6 +303,45 @@ describe("the session", () => {
     const session = await visitor.session();
     expect(session?.github.refreshToken).toMatch(/^ghr_/);
     expect(session?.github.accessTokenExpiresAt).toBeGreaterThan(Date.now() + 7 * 60 * 60 * 1000);
+  });
+});
+
+describe("the sign-in-again screen", () => {
+  it("knows who last signed in on this browser after their session is gone, so their notes stay open", async () => {
+    const { github, auth } = setUp();
+    const visitor = browser(auth);
+    await visitor.returnFromGitHub(await github.authorize(await visitor.startSignIn(), { login: "Octo-Member" }));
+
+    // The session cookie expired, or SESSION_SECRET was rotated: either way the browser no longer has a session.
+    visitor.jar.store(new Response(null, { headers: { "set-cookie": "gh-notepad-session=; Max-Age=0" } }));
+
+    expect(await visitor.session()).toBeNull();
+    expect(auth.rememberedMember(visitor.jar)).toMatchObject({ login: "Octo-Member", id: expect.any(Number) });
+  });
+
+  it("forgets them when they sign out", async () => {
+    const { github, auth } = setUp();
+    const visitor = browser(auth);
+    await visitor.returnFromGitHub(await github.authorize(await visitor.startSignIn(), { login: "octo-owner" }));
+
+    await visitor.signOut();
+
+    expect(auth.rememberedMember(visitor.jar)).toBeNull();
+  });
+
+  it("remembers no one who was turned away at the invite-only screen", async () => {
+    const { github, auth } = setUp();
+    const visitor = browser(auth);
+    await visitor.returnFromGitHub(await github.authorize(await visitor.startSignIn(), { login: "octo-stranger" }));
+
+    expect(auth.rememberedMember(visitor.jar)).toBeNull();
+  });
+
+  it("ignores a cookie that doesn't hold a member", () => {
+    const { auth } = setUp();
+    for (const value of ["", "not-base64!", Buffer.from('{"login":1}').toString("base64url"), Buffer.from("[]").toString("base64url")]) {
+      expect(auth.rememberedMember({ get: () => ({ value }) })).toBeNull();
+    }
   });
 });
 

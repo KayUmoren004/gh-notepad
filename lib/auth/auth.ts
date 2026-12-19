@@ -10,11 +10,16 @@ import {
 import { accessList, admittedByInvitation, type AccessList } from "./access";
 import { randomUrlSafe, s256, safeEqual } from "./pkce";
 import {
+  MEMBER_COOKIE,
   SESSION_COOKIE,
+  memberCookieOptions,
+  memberCookieValue,
+  memberFromCookie,
   sealSession,
   sessionCookieOptions,
   unsealSession,
   type GitHubCredentials,
+  type Member,
   type Session,
 } from "./session";
 
@@ -54,12 +59,18 @@ export interface SessionCookie {
   options: ReturnType<typeof sessionCookieOptions>;
 }
 
-/** The session a request carries, ready to act on GitHub with. */
-export interface ActiveSession {
-  session: Session;
-  /** Set when the session changed (its GitHub token was refreshed): the cookie the response must carry. */
-  cookie: SessionCookie | null;
-}
+/**
+ * The session a request carries, ready to act on GitHub with; or, with
+ * `session: null`, the news that it just ended (the member lost access), with
+ * the cookie that deletes it.
+ */
+export type ActiveSession =
+  | {
+      session: Session;
+      /** Set when the session changed (its GitHub token was refreshed, its access checked): the cookie the response must carry. */
+      cookie: SessionCookie | null;
+    }
+  | { session: null; cookie: SessionCookie };
 
 /** The sign-in routes, plus reading the session they create. */
 export interface Auth {
@@ -72,6 +83,12 @@ export interface Auth {
   /** The session in the request's cookies. Server-only: it holds the GitHub token. */
   readSession: (cookies: CookieReader) => Promise<Session | null>;
   /**
+   * Who last signed in on this browser and hasn't signed out, whether or not
+   * their session is still there: whose notes on this device the notes screen
+   * opens, asking them to sign in again when the session is gone.
+   */
+  rememberedMember: (cookies: CookieReader) => Member | null;
+  /**
    * The session in the request's cookies, for routes that call GitHub with
    * its token. When the OAuth App issues expiring tokens, an access token
    * near its expiry is refreshed with the refresh token first, and `cookie`
@@ -79,6 +96,12 @@ export interface Auth {
    * has expired and can't be refreshed (the refresh token was refused or has
    * expired itself): the member signs in again. Throws `GitHubError` when
    * GitHub couldn't be asked, which is no reason to sign anyone out.
+   *
+   * The access gate is applied again on the way: the allow list on every
+   * request (it costs nothing), an invitation at most once an hour (it costs
+   * GitHub requests). A member who no longer passes gets `session: null` and
+   * the cookie that ends their session; one GitHub can't answer about goes on,
+   * and is asked about again at the next request.
    */
   activeSession: (cookies: CookieReader) => Promise<ActiveSession | null>;
 }
@@ -109,6 +132,12 @@ export function authFromEnv(
  * token that works.
  */
 const REFRESH_AHEAD_MS = 30 * 60 * 1000;
+/**
+ * How often a member let in by invitation, not by the allow list, has their
+ * access asked of GitHub again: removing them takes effect within this long,
+ * at two or so GitHub requests per member per interval.
+ */
+const ACCESS_RECHECK_MS = 60 * 60 * 1000;
 /** How long a refresh is shared with requests that carry the same refresh token: those that arrived together. */
 const SHARED_REFRESH_MS = 60 * 1000;
 /** Refreshes in flight or just done in this server process, by the refresh token they spent. */
@@ -218,9 +247,11 @@ export function createAuth({ appUrl, sessionSecret, access, github, now = Date.n
       const session: Session = {
         member: { login: user.login, id: user.id, name: user.name, avatarUrl: user.avatarUrl },
         github: credentialsOf(grant),
+        ...(access.allows(user.login) ? {} : { accessCheckedAt: now() }),
       };
       const response = finishAttempt("/notes");
       response.cookies.set(SESSION_COOKIE, await sealSession(session, sessionSecret), sessionCookieOptions(secure));
+      response.cookies.set(MEMBER_COOKIE, memberCookieValue(session.member), memberCookieOptions(secure));
       return response;
     },
 
@@ -231,37 +262,85 @@ export function createAuth({ appUrl, sessionSecret, access, github, now = Date.n
 
       const response = redirect("/", 303);
       response.cookies.set(SESSION_COOKIE, "", { ...sessionCookieOptions(secure), maxAge: 0 });
+      response.cookies.set(MEMBER_COOKIE, "", { ...memberCookieOptions(secure), maxAge: 0 });
       return response;
     },
 
     readSession,
 
+    rememberedMember: (cookies) => {
+      const value = cookies.get(MEMBER_COOKIE)?.value;
+      return value ? memberFromCookie(value) : null;
+    },
+
     activeSession: async (cookies) => {
       const session = await readSession(cookies);
       if (!session) return null;
-      const { accessTokenExpiresAt: expires, refreshToken, refreshTokenExpiresAt } = session.github;
-      // Long-lived tokens (the OAuth App's default), or an expiring one with time to spare.
-      if (expires === undefined || expires - now() > REFRESH_AHEAD_MS) return { session, cookie: null };
-
-      const works = expires > now();
-      const unchanged = { session, cookie: null };
-      if (!refreshToken || (refreshTokenExpiresAt !== undefined && refreshTokenExpiresAt <= now())) return works ? unchanged : null;
-      let grant: OAuthGrant;
-      try {
-        grant = await sharedRefresh(refreshToken, () => github.refreshGrant(refreshToken));
-      } catch (error) {
-        // Another request may have spent the refresh token first; the token in hand still works meanwhile.
-        if (works) return unchanged;
-        if (error instanceof GitHubError && error.code === "bad_refresh_token") return null;
-        throw error;
-      }
-      const renewed: Session = { ...session, github: credentialsOf(grant) };
-      return {
-        session: renewed,
-        cookie: { name: SESSION_COOKIE, value: await sealSession(renewed, sessionSecret), options: sessionCookieOptions(secure) },
-      };
+      const current = await currentCredentials(session);
+      if (!current) return null;
+      const checked = await recheckAccess(current.session);
+      if (checked === "ended") return { session: null, cookie: endedSessionCookie() };
+      const renewed = current.changed || checked !== current.session ? checked : null;
+      return { session: checked, cookie: renewed && (await sessionCookie(renewed)) };
     },
   };
+
+  async function sessionCookie(session: Session): Promise<SessionCookie> {
+    return { name: SESSION_COOKIE, value: await sealSession(session, sessionSecret), options: sessionCookieOptions(secure) };
+  }
+
+  function endedSessionCookie(): SessionCookie {
+    return { name: SESSION_COOKIE, value: "", options: { ...sessionCookieOptions(secure), maxAge: 0 } };
+  }
+
+  /**
+   * The session with a GitHub token that works now: refreshed first when it is
+   * an expiring token near its expiry. `null` when it has expired and can't be.
+   */
+  async function currentCredentials(session: Session): Promise<{ session: Session; changed: boolean } | null> {
+    const { accessTokenExpiresAt: expires, refreshToken, refreshTokenExpiresAt } = session.github;
+    const unchanged = { session, changed: false };
+    // Long-lived tokens (the OAuth App's default), or an expiring one with time to spare.
+    if (expires === undefined || expires - now() > REFRESH_AHEAD_MS) return unchanged;
+
+    const works = expires > now();
+    if (!refreshToken || (refreshTokenExpiresAt !== undefined && refreshTokenExpiresAt <= now())) return works ? unchanged : null;
+    let grant: OAuthGrant;
+    try {
+      grant = await sharedRefresh(refreshToken, () => github.refreshGrant(refreshToken));
+    } catch (error) {
+      // Another request may have spent the refresh token first; the token in hand still works meanwhile.
+      if (works) return unchanged;
+      if (error instanceof GitHubError && error.code === "bad_refresh_token") return null;
+      throw error;
+    }
+    return { session: { ...session, github: credentialsOf(grant) }, changed: true };
+  }
+
+  /**
+   * The access gate again (ADR 0004): `"ended"` for a member who no longer
+   * passes it, the same session when nothing needed asking, or the session
+   * stamped with when GitHub confirmed their invitation.
+   */
+  async function recheckAccess(session: Session): Promise<Session | "ended"> {
+    const { login } = session.member;
+    if (access.allows(login)) return session;
+    const checkedAt = session.accessCheckedAt;
+    if (checkedAt !== undefined && now() - checkedAt < ACCESS_RECHECK_MS) return session;
+    try {
+      const admitted = await admittedByInvitation(
+        github.forMember({ login, accessToken: session.github.accessToken }),
+        access.owner,
+      );
+      return admitted ? { ...session, accessCheckedAt: now() } : "ended";
+    } catch (error) {
+      if (!(error instanceof GitHubError)) throw error;
+      // GitHub no longer takes the token: the member signs in again, as with any other route.
+      if (error.status === 401) return "ended";
+      // GitHub couldn't answer: that is no reason to sign anyone out. Asked again at the next request.
+      return session;
+    }
+  }
 }
 
 function credentialsOf(grant: OAuthGrant): GitHubCredentials {

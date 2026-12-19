@@ -59,8 +59,15 @@ export interface World {
   shareStore: ShareStore;
   /** Signs a member in on a new device, or on the browser `sameBrowserAs` runs in. */
   signIn: (login: string, options?: SignInOptions) => Promise<Device>;
+  /** Answers the next request to GitHub that matches with a 502, as GitHub does when it is having trouble. */
+  failGitHub: (matches: (request: Request) => boolean) => void;
   /** Holds the next request to GitHub that matches, to act while it is in flight. */
   holdGitHub: (matches: (request: Request) => boolean) => Hold;
+  /**
+   * Deploys the app again with `env` over the world's environment (the allow list changed, say). Devices keep their
+   * cookies and their data, as browsers do across a deploy.
+   */
+  redeploy: (env: Record<string, string>) => void;
   /** Calls the app's notebook routes directly, with `as`'s cookies (or none). */
   callApi: (
     path: string,
@@ -92,8 +99,14 @@ export function createWorld({
   for (const login of members) github.addUser({ login });
 
   const holds: { matches: (request: Request) => boolean; reached: () => void; released: Promise<void> }[] = [];
+  const failures: ((request: Request) => boolean)[] = [];
   const toGitHub: typeof fetch = async (input, init) => {
     const request = new Request(input, init);
+    const failure = failures.findIndex((matches) => matches(request));
+    if (failure !== -1) {
+      failures.splice(failure, 1);
+      return Response.json({ message: "Server Error" }, { status: 502 });
+    }
     const hold = holds.find((candidate) => candidate.matches(request));
     if (hold) {
       holds.splice(holds.indexOf(hold), 1);
@@ -112,9 +125,15 @@ export function createWorld({
     ALLOWED_GITHUB_USERS: members.join(","),
     ...overrides,
   };
-  const auth = authFromEnv(env, { fetch: toGitHub, now });
-  const notebookApi = notebookApiFromEnv(env, { fetch: toGitHub, now, shareStore });
-  const sharedNotebooksApi = sharedNotebooksApiFromEnv(env, { fetch: toGitHub, now });
+  let auth = authFromEnv(env, { fetch: toGitHub, now });
+  let notebookApi = notebookApiFromEnv(env, { fetch: toGitHub, now, shareStore });
+  let sharedNotebooksApi = sharedNotebooksApiFromEnv(env, { fetch: toGitHub, now });
+  const redeploy = (changes: Record<string, string>) => {
+    const deployed = { ...env, ...changes };
+    auth = authFromEnv(deployed, { fetch: toGitHub, now });
+    notebookApi = notebookApiFromEnv(deployed, { fetch: toGitHub, now, shareStore });
+    sharedNotebooksApi = sharedNotebooksApiFromEnv(deployed, { fetch: toGitHub, now });
+  };
   /** Routes a request the way `app/api/` does: shared-notebook routes to their API, every other notebook route to the notebook API. */
   const api = {
     handle: (request: NextRequest) => {
@@ -179,6 +198,7 @@ export function createWorld({
   return {
     github,
     shareStore,
+    redeploy,
 
     signIn: async (login, { sameBrowserAs, ...options } = {}) => {
       const jar = new CookieJar();
@@ -204,6 +224,8 @@ export function createWorld({
         }),
       );
     },
+
+    failGitHub: (matches) => void failures.push(matches),
 
     holdGitHub: (matches) => {
       let reached!: () => void;

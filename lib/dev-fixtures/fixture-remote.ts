@@ -143,7 +143,7 @@ export function createFixtureRemote(state: UiState): Remote {
     listInvitations: async (notebook) => find(notebook).notebook.invitations ?? [],
     invite: async (notebook, username) => ({
       status: "invited",
-      invitation: { id: Date.now(), notebook, invitee: username, inviter: state.member, createdAt: new Date().toISOString(), expired: false },
+      invitation: { id: Date.now(), notebook, invitee: username, inviter: state.member, createdAt: new Date().toISOString(), expired: false, markedAsNotebook: true },
     }),
     cancelInvitation: async () => {},
     leaveNotebook: async (notebook) => {

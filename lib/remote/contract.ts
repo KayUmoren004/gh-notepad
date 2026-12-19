@@ -164,6 +164,12 @@ export interface NotebookInvitation {
   createdAt: string;
   /** GitHub expires pending invitations after 7 days; an expired one can't be accepted. */
   expired: boolean;
+  /**
+   * Whether the repository carries the description the app gives every shared
+   * notebook it creates: the only sign of a notebook GitHub shows an invitee
+   * before they accept. The topic decides once they have (`listNotebooks`).
+   */
+  markedAsNotebook: boolean;
 }
 
 export interface NotebooksResponse {
