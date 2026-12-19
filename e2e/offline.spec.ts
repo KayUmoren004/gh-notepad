@@ -21,6 +21,31 @@ test("the signed-in app opens offline after one online visit", async ({ page, co
   await expect(page.getByRole("textbox", { name: "Title" })).toBeFocused();
 });
 
+test("a note opened while the worker is still installing doesn't stop the app opening offline", async ({
+  page,
+  context,
+  signInAs,
+}) => {
+  // On a slow connection precaching takes a while: the member opens a note before the worker is ready.
+  let noteOpened = () => {};
+  const precacheHeld = new Promise<void>((resolve) => (noteOpened = resolve));
+  await context.route("**/_next/static/**", async (route) => {
+    if (route.request().serviceWorker()) await precacheHeld;
+    await route.continue();
+  });
+  await signInAs(members.allowed);
+  await expect(page).toHaveURL("/notes");
+  await page.getByRole("button", { name: "New note" }).click();
+  await expect(page).toHaveURL(/\/notes\/.+/);
+  noteOpened();
+  await waitUntilAvailableOffline(page);
+
+  await context.setOffline(true);
+  const response = await page.goto("/notes");
+  expect(response?.fromServiceWorker()).toBe(true);
+  await expect(page.locator("[data-app-shell]")).toBeVisible();
+});
+
 test("after signing out, the app no longer opens offline as the member", async ({ page, context, signInAs }) => {
   await signInAs(members.allowed);
   await expect(page).toHaveURL("/notes");
