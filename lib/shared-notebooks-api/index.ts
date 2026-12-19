@@ -1,10 +1,9 @@
 import "server-only";
-import { NextResponse, type NextRequest } from "next/server";
-import { authFromEnv, type CookieReader, type Session } from "@/lib/auth";
+import type { NextRequest } from "next/server";
+import { authFromEnv, type ActiveSession, type CookieReader } from "@/lib/auth";
 import {
   gatewayFromEnv,
   GitHubError,
-  PERSONAL_NOTEBOOK,
   type Collaborator,
   type GitHubGateway,
   type Notebook,
@@ -12,6 +11,8 @@ import {
   type NotebookRepository,
   type SharedNotebooksGitHub,
 } from "@/lib/github-gateway";
+import { isAccountName, isPersonalNotebook, isRepositoryName, isUsername, PERSONAL_NOTEBOOK } from "@/lib/notebook-format";
+import { ApiFailure, done, invalid, jsonBody, pathSegments, reply, routeHandler, type RouteContext } from "@/lib/route-kit";
 
 /**
  * The shared-notebook routes: thin adapters between the app and the GitHub
@@ -82,66 +83,36 @@ export interface SharedNotebooksErrorBody {
 
 export interface SharedNotebooksApiOptions {
   appUrl: URL;
-  readSession: (cookies: CookieReader) => Promise<Session | null>;
+  activeSession: (cookies: CookieReader) => Promise<ActiveSession | null>;
   github: GitHubGateway;
 }
 
 /** The shared-notebook routes configured from the environment, like `authFromEnv`. */
 export function sharedNotebooksApiFromEnv(
   env: Record<string, string | undefined> = process.env,
-  dependencies: { fetch?: typeof fetch } = {},
+  dependencies: { fetch?: typeof fetch; now?: () => number } = {},
 ): SharedNotebooksApi {
   return createSharedNotebooksApi({
     appUrl: new URL(env.NEXT_PUBLIC_APP_URL ?? ""),
-    readSession: authFromEnv(env, dependencies).readSession,
+    activeSession: authFromEnv(env, dependencies).activeSession,
     github: gatewayFromEnv(env, dependencies),
   });
 }
 
-/** GitHub's username rule for someone being invited: letters, digits and single hyphens, no hyphen at either end, at most 39. */
-const USERNAME = /^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}$/;
-/** Existing accounts named in a path: looser, since some logins predate the rule above. */
-const ACCOUNT = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/;
-/** GitHub's repository name rule; GitHub would silently rewrite anything else. */
-const REPOSITORY = /^[A-Za-z0-9._-]{1,100}$/;
 const INVITATION_ID = /^[1-9][0-9]{0,15}$/;
-
-class ApiFailure extends Error {
-  constructor(
-    readonly status: number,
-    readonly code: SharedNotebooksErrorCode,
-    message: string,
-    readonly retryAfter?: number,
-  ) {
-    super(message);
-  }
-}
-
-const invalid = (message: string) => new ApiFailure(400, "invalid", message);
-
-function reply<T>(body: T, status = 200): Response {
-  return NextResponse.json(body, { status, headers: { "cache-control": "no-store" } });
-}
-
-const done = () => new Response(null, { status: 204, headers: { "cache-control": "no-store" } });
-
-function failed({ status, code, message, retryAfter }: ApiFailure): Response {
-  const body: SharedNotebooksErrorBody = { error: code, message, ...(retryAfter === undefined ? {} : { retryAfter }) };
-  return reply(body, status);
-}
 
 const sameLogin = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 
 /** A GitHub login: a username to invite (typed by the member, so `@` and spaces are forgiven), or an existing account. */
 function login(value: unknown, kind: "username" | "account"): string {
   const candidate = typeof value === "string" ? (kind === "username" ? value.trim().replace(/^@/, "") : value) : "";
-  if (!(kind === "username" ? USERNAME : ACCOUNT).test(candidate)) throw invalid(`Not a GitHub ${kind}`);
+  if (!(kind === "username" ? isUsername : isAccountName)(candidate)) throw invalid(`Not a GitHub ${kind}`);
   return candidate;
 }
 
 function repositoryName(value: unknown): string {
   const name = typeof value === "string" ? value : "";
-  if (!REPOSITORY.test(name) || name === "." || name === ".." || name.toLowerCase().endsWith(".git")) {
+  if (!isRepositoryName(name)) {
     throw invalid("A notebook name uses letters, digits, '.', '-' and '_', up to 100 of them");
   }
   return name;
@@ -152,16 +123,9 @@ function invitationId(value: string): number {
   return Number(value);
 }
 
-async function jsonBody(request: NextRequest): Promise<Record<string, unknown>> {
-  const body: unknown = await request.json().catch(() => null);
-  if (!body || typeof body !== "object" || Array.isArray(body)) throw invalid("Expected a JSON object");
-  return body as Record<string, unknown>;
-}
-
-export function createSharedNotebooksApi({ appUrl, readSession, github }: SharedNotebooksApiOptions): SharedNotebooksApi {
-  async function signedIn(request: NextRequest): Promise<{ member: string; gitHub: SharedNotebooksGitHub }> {
-    const session = await readSession(request.cookies);
-    if (!session) throw new ApiFailure(401, "signed_out", "Sign in again");
+export function createSharedNotebooksApi({ appUrl, activeSession, github }: SharedNotebooksApiOptions): SharedNotebooksApi {
+  async function signedIn(context: RouteContext): Promise<{ member: string; gitHub: SharedNotebooksGitHub }> {
+    const session = await context.session();
     const member = session.member.login;
     return { member, gitHub: github.forMember({ login: member, accessToken: session.github.accessToken }) };
   }
@@ -169,14 +133,14 @@ export function createSharedNotebooksApi({ appUrl, readSession, github }: Shared
   /** The shared notebook a route names. The member's personal notebook is never shared. */
   function sharedNotebook(member: string, owner: string, repo: string): NotebookRepository {
     const notebook = { owner: login(owner, "account"), repo: repositoryName(repo) };
-    if (sameLogin(notebook.owner, member) && notebook.repo.toLowerCase() === PERSONAL_NOTEBOOK) {
+    if (isPersonalNotebook(notebook, member)) {
       throw invalid("Your personal notebook stays private");
     }
     return notebook;
   }
 
-  async function notebooksRoute(request: NextRequest, path: string[]): Promise<Response> {
-    const { member, gitHub } = await signedIn(request);
+  async function notebooksRoute(request: NextRequest, context: RouteContext, path: string[]): Promise<Response> {
+    const { member, gitHub } = await signedIn(context);
     const { method } = request;
 
     if (path.length === 0 && method === "GET") {
@@ -238,8 +202,8 @@ export function createSharedNotebooksApi({ appUrl, readSession, github }: Shared
     throw new ApiFailure(404, "not_found", "No such route");
   }
 
-  async function invitationsRoute(request: NextRequest, path: string[]): Promise<Response> {
-    const { gitHub } = await signedIn(request);
+  async function invitationsRoute(request: NextRequest, context: RouteContext, path: string[]): Promise<Response> {
+    const { gitHub } = await signedIn(context);
 
     if (path.length === 0 && request.method === "GET") {
       const listed: InvitationsResponse = { invitations: await gitHub.listMyInvitations() };
@@ -254,38 +218,19 @@ export function createSharedNotebooksApi({ appUrl, readSession, github }: Shared
     throw new ApiFailure(404, "not_found", "No such route");
   }
 
-  async function route(request: NextRequest): Promise<Response> {
-    if (request.method !== "GET") {
-      // A cross-site page can't read these routes' answers, but it mustn't change anything either.
-      const origin = request.headers.get("origin");
-      if (origin !== null && origin !== appUrl.origin) throw new ApiFailure(403, "forbidden", "Cross-site request");
-    }
-
-    const [area, ...path] = request.nextUrl.pathname
-      .replace(/^\/api\/?/, "")
-      .split("/")
-      .filter(Boolean)
-      .map((segment) => decodeURIComponent(segment));
-    if (area === "notebooks") return notebooksRoute(request, path);
-    if (area === "invitations") return invitationsRoute(request, path);
+  async function route(request: NextRequest, context: RouteContext): Promise<Response> {
+    const [area, ...path] = pathSegments(request, /^\/api\/?/);
+    if (area === "notebooks") return notebooksRoute(request, context, path);
+    if (area === "invitations") return invitationsRoute(request, context, path);
     throw new ApiFailure(404, "not_found", "No such route");
   }
 
   return {
-    handle: async (request) => {
-      try {
-        return await route(request);
-      } catch (error) {
-        if (error instanceof ApiFailure) return failed(error);
-        if (error instanceof GitHubError) return failed(fromGitHub(error));
-        if (error instanceof URIError) return failed(invalid("Malformed path"));
-        throw error;
-      }
-    },
+    handle: routeHandler({ appUrl, activeSession, signedOutMessage: "Sign in again", fromGitHub }, route),
   };
 }
 
-function fromGitHub(error: GitHubError): ApiFailure {
+function fromGitHub(error: GitHubError): ApiFailure<SharedNotebooksErrorCode> {
   if (error.status === 401) return new ApiFailure(401, "signed_out", "GitHub no longer accepts this session");
   if (error.code === "rate_limited") {
     return new ApiFailure(429, "rate_limited", "GitHub asked us to slow down", error.retryAfterSeconds);

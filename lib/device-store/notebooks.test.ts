@@ -25,6 +25,21 @@ describe("notebooks on the device", () => {
     await again.close();
   });
 
+  it("gives the UI a notebook's place on GitHub once sync has located it, and the head it last saw", async () => {
+    const store = await open();
+    expect(store.notebookRef(shared)).toBeNull();
+    expect(store.notebookHead(shared)).toBeNull();
+
+    store.sync.locate(shared, { owner: "octo-friend", repo: "book-club", branch: "main" });
+    expect(store.notebookRef(shared)).toEqual({ owner: "octo-friend", repo: "book-club", branch: "main" });
+    expect(store.notebookHead(shared)).toBeNull();
+
+    const head = "a".repeat(40);
+    store.sync.applyPull(shared, head, []);
+    expect(store.notebookHead(shared)).toBe(head);
+    await store.close();
+  });
+
   it("forgets a notebook: its notes and attachments leave the device, now and after a reload", async () => {
     const first = await open();
     first.sync.locate(shared, { owner: "octo-friend", repo: "book-club", branch: "main" });

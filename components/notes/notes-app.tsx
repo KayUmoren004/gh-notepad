@@ -7,7 +7,9 @@ import { modifierLabel } from "@/components/shell/media";
 import { CommandPalette, usePaletteAction } from "@/components/palette";
 import { TrashView } from "@/components/trash";
 import { Button } from "@/components/ui/button";
+import { FIXTURE_ACCOUNTS, type UiStateName } from "@/lib/dev-fixtures/states";
 import { cn } from "@/lib/utils";
+import { DevDataToggle } from "./dev-data-toggle";
 import { NoteEditor } from "./note-editor";
 import { NotepadProvider, useNote, useNotepad, useSyncStatus } from "./notepad-provider";
 
@@ -23,17 +25,34 @@ const TRASH = "\u0000trash";
 /**
  * The notes screen: the sidebar's notebook tree and the note the URL names.
  * Everything reads from the device store; sync runs in the background.
+ * `devData` (development only, `lib/dev-fixtures/gate.ts`) swaps the member's
+ * notebooks for a fixture state and shows the toggle that picks it.
  */
-export function NotesApp({ member }: { member: ShellMember }) {
+export function NotesApp({
+  member,
+  devData = null,
+}: {
+  member: ShellMember;
+  devData?: { state: UiStateName | null; shown: boolean } | null;
+}) {
+  const fixture = devData?.state ?? null;
+  const account = fixture ? FIXTURE_ACCOUNTS[fixture] : { id: member.id, login: member.login };
+  // A fixture is someone else's notebooks: the sidebar names its account, not the member's.
+  const shown = fixture ? { ...account, avatarUrl: "" } : member;
   return (
-    <NotepadProvider
-      account={{ id: member.id, login: member.login }}
-      fallback={<p className="m-auto text-sm text-muted-foreground">Opening your notes…</p>}
-    >
-      <SidebarProvider>
-        <Shell member={member} />
-      </SidebarProvider>
-    </NotepadProvider>
+    <>
+      <NotepadProvider
+        key={fixture ?? "member"}
+        account={account}
+        fixture={fixture}
+        fallback={<p className="m-auto text-sm text-muted-foreground">Opening your notes…</p>}
+      >
+        <SidebarProvider>
+          <Shell member={shown} />
+        </SidebarProvider>
+      </NotepadProvider>
+      {devData?.shown && <DevDataToggle state={fixture} />}
+    </>
   );
 }
 

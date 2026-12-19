@@ -3,18 +3,18 @@
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { useNotepad } from "@/components/notes/notepad-provider";
 import type { Note } from "@/lib/device-store";
-import { groupSessions, type Session, type Version } from "@/lib/history";
+import { groupSessions, type EditingSession, type Version } from "@/lib/history";
 import { readNote } from "@/lib/notebook-format";
 import { RemoteError } from "@/lib/remote";
 import { useOnline } from "./use-online";
 
 export type HistoryState =
   /** Fetching; `sessions` are what the device already knew, if anything. */
-  | { kind: "loading"; sessions: Session[] }
-  | { kind: "ready"; sessions: Session[] }
+  | { kind: "loading"; sessions: EditingSession[] }
+  | { kind: "ready"; sessions: EditingSession[] }
   /** No connection: the sessions this device has cached, if any, can still be browsed. */
-  | { kind: "offline"; sessions: Session[] }
-  | { kind: "failed"; sessions: Session[]; message: string };
+  | { kind: "offline"; sessions: EditingSession[] }
+  | { kind: "failed"; sessions: EditingSession[]; message: string };
 
 export interface History {
   state: HistoryState;
@@ -37,13 +37,13 @@ export function useHistory(note: Note, open: boolean): History {
   const [attempt, setAttempt] = useState(0);
   const { id: noteId, notebook, path } = note;
 
-  const readHead = useCallback(() => store.sync.notebook(notebook)?.head ?? null, [store, notebook]);
+  const readHead = useCallback(() => store.notebookHead(notebook), [store, notebook]);
   const head = useSyncExternalStore(store.subscribe, readHead, readHead);
 
   useEffect(() => {
     if (!open) return;
     let cancelled = false;
-    const location = store.sync.notebook(notebook);
+    const location = store.notebookRef(notebook);
 
     async function load() {
       const cached = await store.versions.history(notebook, path);
@@ -53,7 +53,7 @@ export function useHistory(note: Note, open: boolean): History {
         setState({ kind: "ready", sessions: known });
         return;
       }
-      if (!location?.branch || head === null) {
+      if (!location || head === null) {
         // Never synced: there is nothing in the notebook yet.
         setState({ kind: "ready", sessions: known });
         return;
@@ -64,7 +64,7 @@ export function useHistory(note: Note, open: boolean): History {
       }
       setState({ kind: "loading", sessions: known });
       try {
-        const versions = await remote.versions({ ...location, branch: location.branch }, path);
+        const versions = await remote.versions(location, path);
         if (cancelled) return;
         await store.versions.rememberHistory({ notebook, path, head, versions });
         if (!cancelled) setState({ kind: "ready", sessions: groupSessions(versions) });
@@ -84,9 +84,9 @@ export function useHistory(note: Note, open: boolean): History {
     async (version: Version) => {
       const cached = await store.versions.text(notebook, version.commit, version.path);
       if (cached !== null) return readNote(cached).body;
-      const location = store.sync.notebook(notebook);
-      if (!location?.branch) return null;
-      const text = await remote.fileAt({ ...location, branch: location.branch }, version.commit, version.path);
+      const location = store.notebookRef(notebook);
+      if (!location) return null;
+      const text = await remote.fileAt(location, version.commit, version.path);
       if (text === null) return null;
       await store.versions.rememberText(notebook, version.commit, version.path, text);
       return readNote(text).body;

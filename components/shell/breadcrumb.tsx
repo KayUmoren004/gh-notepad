@@ -64,7 +64,8 @@ export function Breadcrumb({ segments, className }: { segments: readonly string[
                 "truncate",
                 segment.kind === "last" ? "min-w-16 text-foreground" : "text-muted-foreground",
                 segment.kind === "first" && "max-w-40 shrink-0",
-                segment.kind === "middle" && "max-w-48 min-w-12",
+                // A short name is narrower than the floor a long one truncates down to: it keeps its own width.
+                segment.kind === "middle" && (segment.text.length > 6 ? "max-w-48 min-w-12" : "shrink-0"),
                 segment.kind === "fold" && "shrink-0",
               )}
             >

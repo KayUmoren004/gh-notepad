@@ -1,10 +1,9 @@
 import "server-only";
-import { NextResponse, type NextRequest } from "next/server";
-import { authFromEnv, type CookieReader, type Session } from "@/lib/auth";
+import type { NextRequest } from "next/server";
+import { authFromEnv, type ActiveSession, type CookieReader, type Session } from "@/lib/auth";
 import {
   gatewayFromEnv,
   GitHubError,
-  PERSONAL_NOTEBOOK,
   type GitHubGateway,
   type MemberGitHub,
   type NotebookLocation,
@@ -19,12 +18,14 @@ import {
   isAttachmentPath,
   sizeLimitMessage,
 } from "@/lib/attachments";
-import { isNotePath, isSafePath } from "@/lib/notebook-format";
+import { isAccountName, isNotePath, isPersonalNotebook, isRepositoryName, isSafePath } from "@/lib/notebook-format";
+import { ApiFailure, invalid, jsonBody, pathSegments, reply, routeHandler, type RouteContext } from "@/lib/route-kit";
 import { isShareId, publishShare, revokeShare, shareUrl } from "@/lib/share";
 import { shareStoreFromEnv, type ShareStore } from "@/lib/share-store";
 import {
   BLOBS_PER_REQUEST,
-  type ApiErrorBody,
+  MAX_CHANGES_PER_COMMIT,
+  MAX_COMMIT_MESSAGE,
   type ApiErrorCode,
   type AttachmentBlobResponse,
   type BlobsResponse,
@@ -64,7 +65,7 @@ export interface NotebookApi {
 
 export interface NotebookApiOptions {
   appUrl: URL;
-  readSession: (cookies: CookieReader) => Promise<Session | null>;
+  activeSession: (cookies: CookieReader) => Promise<ActiveSession | null>;
   github: GitHubGateway;
   /** The largest attachment the route stores; the deployment's limit (`attachmentLimitBytes`) by default. */
   attachmentLimitBytes?: number;
@@ -75,44 +76,19 @@ export interface NotebookApiOptions {
 /** The notebook routes configured from the environment, like `authFromEnv`. */
 export function notebookApiFromEnv(
   env: Record<string, string | undefined> = process.env,
-  dependencies: { fetch?: typeof fetch; shareStore?: ShareStore } = {},
+  dependencies: { fetch?: typeof fetch; now?: () => number; shareStore?: ShareStore } = {},
 ): NotebookApi {
   return createNotebookApi({
     appUrl: new URL(env.NEXT_PUBLIC_APP_URL ?? ""),
-    readSession: authFromEnv(env, dependencies).readSession,
+    activeSession: authFromEnv(env, dependencies).activeSession,
     github: gatewayFromEnv(env, dependencies),
     attachmentLimitBytes: attachmentLimitBytes(env),
     shareStore: dependencies.shareStore ?? shareStoreFromEnv(env),
   });
 }
 
-const MAX_CHANGES = 1000;
 const MAX_FILE_CHARS = 1_000_000;
-const OWNER = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
-const REPO = /^[A-Za-z0-9._-]{1,100}$/;
 const SHA = /^[0-9a-f]{40}$/;
-
-class ApiFailure extends Error {
-  constructor(
-    readonly status: number,
-    readonly code: ApiErrorCode,
-    message: string,
-    readonly retryAfter?: number,
-  ) {
-    super(message);
-  }
-}
-
-const invalid = (message: string) => new ApiFailure(400, "invalid", message);
-
-function reply<T>(body: T, status = 200): Response {
-  return NextResponse.json(body, { status, headers: { "cache-control": "no-store" } });
-}
-
-function failed({ status, code, message, retryAfter }: ApiFailure): Response {
-  const body: ApiErrorBody = { error: code, message, ...(retryAfter === undefined ? {} : { retryAfter }) };
-  return reply(body, status);
-}
 
 function isBranch(branch: string): boolean {
   return (
@@ -124,15 +100,9 @@ function isBranch(branch: string): boolean {
   );
 }
 
-async function jsonBody(request: NextRequest): Promise<Record<string, unknown>> {
-  const body: unknown = await request.json().catch(() => null);
-  if (!body || typeof body !== "object" || Array.isArray(body)) throw invalid("Expected a JSON object");
-  return body as Record<string, unknown>;
-}
-
 function readChanges(value: unknown): FileChange[] {
-  if (!Array.isArray(value) || value.length === 0 || value.length > MAX_CHANGES) {
-    throw invalid(`A commit holds 1 to ${MAX_CHANGES} changes`);
+  if (!Array.isArray(value) || value.length === 0 || value.length > MAX_CHANGES_PER_COMMIT) {
+    throw invalid(`A commit holds 1 to ${MAX_CHANGES_PER_COMMIT} changes`);
   }
   const seen = new Set<string>();
   return value.map((item: unknown) => {
@@ -155,7 +125,7 @@ function readChanges(value: unknown): FileChange[] {
 
 export function createNotebookApi({
   appUrl,
-  readSession,
+  activeSession,
   github,
   attachmentLimitBytes: attachmentLimit = attachmentLimitBytes({}),
   shareStore = shareStoreFromEnv(),
@@ -165,10 +135,9 @@ export function createNotebookApi({
 
   /** The member and their GitHub, or a 401 when the session is missing or expired. */
   async function signedIn(
-    request: NextRequest,
+    context: RouteContext,
   ): Promise<{ session: Session; gitHub: MemberGitHub & SharedNotebooksGitHub }> {
-    const session = await readSession(request.cookies);
-    if (!session) throw new ApiFailure(401, "signed_out", "Sign in again to sync");
+    const session = await context.session();
     return {
       session,
       gitHub: github.forMember({ login: session.member.login, accessToken: session.github.accessToken }),
@@ -189,10 +158,8 @@ export function createNotebookApi({
     owner: string,
     repo: string,
   ): Promise<RepositoryName> {
-    if (!OWNER.test(owner) || !REPO.test(repo)) throw invalid("Invalid notebook");
-    const personal =
-      owner.toLowerCase() === session.member.login.toLowerCase() && repo.toLowerCase() === PERSONAL_NOTEBOOK;
-    if (personal) return { owner, repo };
+    if (!isAccountName(owner) || !isRepositoryName(repo)) throw invalid("Invalid notebook");
+    if (isPersonalNotebook({ owner, repo }, session.member.login)) return { owner, repo };
     const key = `${session.member.login}\u0000${owner}/${repo}`.toLowerCase();
     if (confirmed.has(key)) return { owner, repo };
     const notebook = await gitHub.findNotebook({ owner, repo });
@@ -212,35 +179,25 @@ export function createNotebookApi({
     return { ...notebook, branch };
   }
 
-  async function route(request: NextRequest): Promise<Response> {
+  async function route(request: NextRequest, context: RouteContext): Promise<Response> {
     const url = request.nextUrl;
-    const segments = url.pathname
-      .replace(/^\/api\/notebooks\/?/, "")
-      .split("/")
-      .filter(Boolean)
-      .map((segment) => decodeURIComponent(segment));
-
-    if (request.method !== "GET") {
-      // A cross-site page can't read these routes' answers, but it mustn't write either.
-      const origin = request.headers.get("origin");
-      if (origin !== null && origin !== appUrl.origin) throw new ApiFailure(403, "forbidden", "Cross-site request");
-    }
+    const segments = pathSegments(request, /^\/api\/notebooks\/?/);
 
     if (segments.length === 1 && segments[0] === "personal" && request.method === "POST") {
-      const { gitHub } = await signedIn(request);
+      const { gitHub } = await signedIn(context);
       const notebook: NotebookRef = await gitHub.ensurePersonalNotebook();
       return reply(notebook);
     }
 
     if (segments.length === 4 && segments[2] === ATTACHMENTS_DIR && request.method === "GET") {
-      const member = await signedIn(request);
+      const member = await signedIn(context);
       const notebook = await branchOf(member, segments[0], segments[1], url.searchParams.get("branch"));
       return serveAttachment(request, member.gitHub, notebook, segments[3]);
     }
 
     if (segments.length !== 3) throw new ApiFailure(404, "not_found", "No such route");
     const [owner, repo, action] = segments;
-    const member = await signedIn(request);
+    const member = await signedIn(context);
     const { gitHub } = member;
 
     if (action === ATTACHMENTS_DIR && request.method === "POST") {
@@ -311,7 +268,7 @@ export function createNotebookApi({
       const base = typeof body.base === "string" ? body.base : "";
       const message = typeof body.message === "string" ? body.message.trim() : "";
       if (!SHA.test(base)) throw invalid("Invalid base commit");
-      if (!message || message.length > 1000) throw invalid("A commit needs a message");
+      if (!message || message.length > MAX_COMMIT_MESSAGE) throw invalid("A commit needs a message");
       const outcome = await gitHub.commitChanges(notebook, { base, message, changes: readChanges(body.changes) });
       if (outcome.status === "branch-moved") {
         throw new ApiFailure(409, "branch_moved", "The notebook changed since the device last pulled");
@@ -397,19 +354,11 @@ export function createNotebookApi({
   }
 
   return {
-    handle: async (request) => {
-      try {
-        return await route(request);
-      } catch (error) {
-        if (error instanceof ApiFailure) return failed(error);
-        if (error instanceof GitHubError) return failed(fromGitHub(error));
-        throw error;
-      }
-    },
+    handle: routeHandler({ appUrl, activeSession, signedOutMessage: "Sign in again to sync", fromGitHub }, route),
   };
 }
 
-function fromGitHub(error: GitHubError): ApiFailure {
+function fromGitHub(error: GitHubError): ApiFailure<ApiErrorCode> {
   if (error.status === 401) return new ApiFailure(401, "signed_out", "GitHub no longer accepts this session");
   if (error.code === "rate_limited") {
     return new ApiFailure(429, "rate_limited", "GitHub asked us to slow down", error.retryAfterSeconds);

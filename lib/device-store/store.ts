@@ -8,6 +8,7 @@ import {
   movedPath,
   notePath,
   originalPath,
+  PERSONAL_NOTEBOOK,
   purgeTime,
   readNote,
   sanitizeFolderName,
@@ -246,6 +247,10 @@ export interface DeviceStore {
   /** Calls `listener` after every change; returns the unsubscribe function. */
   subscribe: (listener: () => void) => () => void;
   note: (id: string) => Note | undefined;
+  /** Where a notebook is on GitHub, for the UI's own remote calls (history, attachments, share links); `null` until sync has located it. */
+  notebookRef: (id: string) => NotebookLocation | null;
+  /** The notebook's head commit as this device last pulled or pushed it; `null` before the first sync. Changes are announced through `subscribe`. */
+  notebookHead: (id: string) => string | null;
 
   /** Creates an untitled note (titles de-duplicated in its folder) and returns its id. */
   createNote: (options?: { notebook?: string; folder?: string }) => string;
@@ -364,7 +369,7 @@ export function notebookId(owner: string, repo: string): string {
 }
 
 export function personalNotebookId(login: string): string {
-  return notebookId(login, "my-notes");
+  return notebookId(login, PERSONAL_NOTEBOOK);
 }
 
 export async function openDeviceStore(options: DeviceStoreOptions): Promise<DeviceStore> {
@@ -852,6 +857,11 @@ export async function openDeviceStore(options: DeviceStoreOptions): Promise<Devi
       return () => listeners.delete(listener);
     },
     note: (id) => state.notes.get(id),
+    notebookRef: (id) => {
+      const row = notebooks.get(id);
+      return row?.branch ? { owner: row.owner, repo: row.repo, branch: row.branch } : null;
+    },
+    notebookHead: (id) => notebooks.get(id)?.head ?? null,
 
     createNote: ({ notebook = personalNotebook, folder = "" } = {}) => {
       const id = newId();

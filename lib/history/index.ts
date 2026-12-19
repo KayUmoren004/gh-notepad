@@ -8,4 +8,4 @@
  *   version, with a little context around each change.
  */
 export { CONTEXT_LINES, diffLines, type DiffHunk } from "./diff";
-export { groupSessions, SESSION_GAP_MS, type Session, type Version } from "./sessions";
+export { groupSessions, EDITING_SESSION_GAP_MS, type EditingSession, type Version } from "./sessions";

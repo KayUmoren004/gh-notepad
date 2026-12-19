@@ -129,12 +129,16 @@ function TrashRow({ item, onRestore, onDelete }: { item: TrashItem; onRestore: (
     <li className="flex min-h-14 items-center gap-3 rounded-md px-2 py-2">
       <Icon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
       <div className="min-w-0 flex-1">
-        <p className="truncate text-base text-foreground md:text-sm">{item.name}</p>
+        {/* Up to two lines, so a long name says enough to tell it apart; the whole name on hover. */}
+        <p title={item.name} className="line-clamp-2 text-base wrap-anywhere text-foreground md:text-sm">
+          {item.name}
+        </p>
         <p className="line-clamp-2 text-xs break-words text-muted-foreground">{details.join(" · ")}</p>
       </div>
       <Button variant="ghost" size="sm" aria-label={`Restore ${item.name}`} className="text-muted-foreground pointer-coarse:h-10" onClick={onRestore}>
         <Undo2 aria-hidden />
-        Restore
+        {/* An icon on a phone, where the name needs the room; the button keeps its name either way. */}
+        <span className="max-md:hidden">Restore</span>
       </Button>
       <Button
         variant="ghost"

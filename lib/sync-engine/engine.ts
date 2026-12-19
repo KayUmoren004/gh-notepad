@@ -10,14 +10,14 @@ import {
   purgeTime,
   titleOfPath,
 } from "@/lib/notebook-format";
-import { RemoteError, type NotebookRef, type Remote, type RemoteFile } from "@/lib/remote";
+import { MAX_CHANGES_PER_COMMIT, RemoteError, type NotebookRef, type Remote, type RemoteFile } from "@/lib/remote";
 import { attachmentUnits, stageAttachments, withAttachments } from "./attachments";
 import { batchMessage, planBatches } from "./batches";
 import { reconcileFolders } from "./folders";
 import { migrationUnits, planMigration, type MigrationReport, type PendingMigration } from "./migration";
 import { planPush } from "./push";
 import { reconcile, type RemoteNote } from "./reconcile";
-import { createShareRepublisher } from "./share";
+import { createShareLinks } from "./share";
 
 export type SyncStatus =
   /**
@@ -127,11 +127,12 @@ export function createSyncEngine({
   maxWaitMs = 20_000,
   pollMs = 30_000,
   listNotebooksMs = 5 * 60_000,
-  maxChangesPerCommit = 1000,
+  maxChangesPerCommit = MAX_CHANGES_PER_COMMIT,
 }: SyncEngineOptions): SyncEngine {
   const listeners = new Set<() => void>();
-  // Share links: notes that land with a share id get their published copies replaced after the push (share.ts).
-  const shares = createShareRepublisher(store, remote);
+  // Share links: notes that land with a share id get their published copies replaced after the push, and shared
+  // notes that leave have theirs taken down before the change goes anywhere (share.ts).
+  const shares = createShareLinks(store, remote);
   let status: SyncStatus = { state: "idle", lastSyncedAt: null };
   let running: Promise<void> | null = null;
   let followUp: Promise<void> | null = null;
@@ -318,10 +319,16 @@ export function createSyncEngine({
       }),
     );
 
-    // Decided and applied in one step: no edit can land in between.
-    const records = store.sync.records(id);
     const ids = { fallback: (path: string) => fallbackNoteId(id, path), random: () => crypto.randomUUID() };
-    const { changes, conflicts: found } = reconcile(records, notes, ids);
+    let records = store.sync.records(id);
+    let { changes, conflicts: found } = reconcile(records, notes, ids);
+    // Shared notes this pull removes or trashes have their links taken down first; that waits on the network,
+    // so the pull is decided again over whatever was typed meanwhile.
+    if (await shares.beforePull(id, ref, records, changes)) {
+      records = store.sync.records(id);
+      ({ changes, conflicts: found } = reconcile(records, notes, ids));
+    }
+    // Decided and applied in one step: no edit can land in between.
     const migration =
       v1.length > 0 ? planMigration(head.commit, v1.map(withText), { records, pulled: changes, remote: notes }) : null;
     if (migration) migrations.set(id, migration);
@@ -374,6 +381,8 @@ export function createSyncEngine({
         !folderRecords.some((record) => !record.deleted && isTrashPath(record.path)),
     };
     const removing = deletions.notes.length + deletions.folders.length > 0;
+    // Shared notes this push deletes or trashes have their links taken down before it goes.
+    await shares.beforePush(id, ref, records);
     // Attachments inserted on this device go into the same commit as the notes that embed them (ADR 0003).
     const attachments = await stageAttachments(store, remote, id, ref);
     if (dirty.length === 0 && folders.dirty.length === 0 && !removing && !migration && attachments.paths.length === 0) return "clean";

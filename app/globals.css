@@ -103,6 +103,16 @@
   padding-left: env(safe-area-inset-left, 0px);
   padding-right: env(safe-area-inset-right, 0px);
 }
+/*
+ * `pt-safe-4`, `pb-safe-8`: a spacing step plus the inset. `pt-2 pt-safe` would
+ * replace the 0.5rem with the inset (0 off-notch), not add to it.
+ */
+@utility pt-safe-* {
+  padding-top: calc(var(--spacing) * --value(number) + env(safe-area-inset-top, 0px));
+}
+@utility pb-safe-* {
+  padding-bottom: calc(var(--spacing) * --value(number) + env(safe-area-inset-bottom, 0px));
+}
 
 /* ---------------------------------------------------------------- Color */
 
@@ -403,6 +413,16 @@
   }
   .rich-text table {
     @apply w-full border-collapse text-sm;
+  }
+  /*
+   * A share page's tables come without the editor's wrapper: the table itself
+   * scrolls sideways. `break-word` rather than the body's `anywhere`, so a
+   * column is never squeezed into breaking a number; long words still wrap
+   * once the table is as wide as it can be.
+   */
+  .rich-text > table {
+    @apply block max-w-full overflow-x-auto overscroll-x-contain;
+    overflow-wrap: break-word;
   }
   .rich-text :is(th, td) {
     @apply relative min-w-24 border px-3 py-1.5 text-left align-top;

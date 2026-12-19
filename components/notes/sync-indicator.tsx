@@ -76,7 +76,8 @@ export function SyncIndicator({ note, className }: { note: Note; className?: str
           tone === "warning" && "bg-destructive",
         )}
       />
-      <span className="truncate">{label}</span>
+      {/* On a phone the dot says it, unless something needs the member: the top bar's room goes to the back label and the actions. */}
+      <span className={cn("truncate", tone !== "warning" && "max-md:sr-only")}>{label}</span>
     </p>
   );
 }

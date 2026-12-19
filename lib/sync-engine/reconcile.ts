@@ -1,5 +1,5 @@
 import type { AgreedVersion, PullChange, SyncRecord } from "@/lib/device-store";
-import { folderOfPath, notePath, readNote, titleOfPath, uniqueTitle, writeNote } from "@/lib/notebook-format";
+import { folderOfPath, isTrashPath, notePath, readNote, titleOfPath, uniqueTitle, writeNote } from "@/lib/notebook-format";
 import { mergeNote } from "./merge";
 
 /** A note file as the notebook has it at the commit being pulled. */
@@ -121,6 +121,10 @@ function outcome(records: readonly SyncRecord[], changes: Map<string, PullChange
  * the remote version, titled `<title> (conflict copy)` (de-duplicated like
  * any title) in the note's folder. It has never reached the notebook, so the
  * next push commits it along with the device's version of the note.
+ *
+ * The copy is a note of its own: it never takes the note's share link (that
+ * stays with the note), and it is only trashed where it sits in the Trash,
+ * beside the trashed note, when it takes the note's trashed date.
  */
 function conflictCopies(
   records: readonly SyncRecord[],
@@ -136,7 +140,9 @@ function conflictCopies(
     const copyPath = notePath(folder, uniqueTitle(`${titleOfPath(path)} (conflict copy)`, taken));
     let copyId = newId();
     while (final.has(copyId)) copyId = newId();
-    changes.set(copyId, { id: copyId, base: null, device: { path: copyPath, text: writeNote(remote.text, { id: copyId }) } });
+    const trashed = isTrashPath(copyPath) ? (readNote(final.get(record.id)?.text ?? "").trashed ?? readNote(remote.text).trashed) : "";
+    const text = writeNote(remote.text, { id: copyId, share: "", trashed });
+    changes.set(copyId, { id: copyId, base: null, device: { path: copyPath, text } });
     conflicts.push({ noteId: record.id, copyId, path: copyPath });
   }
   return conflicts;

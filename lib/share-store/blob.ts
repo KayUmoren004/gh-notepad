@@ -1,3 +1,4 @@
+import "server-only";
 import { BlobNotFoundError, del, get, list, put } from "@vercel/blob";
 import type { ShareStore } from "./store";
 

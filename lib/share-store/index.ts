@@ -1,3 +1,4 @@
+import "server-only";
 import { createBlobShareStore } from "./blob";
 import { createMemoryShareStore } from "./memory";
 import type { ShareStore } from "./store";

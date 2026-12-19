@@ -1,6 +1,6 @@
 import type { PullChange, SyncRecord } from "@/lib/device-store";
 import { migrateV1, type TextFile } from "@/lib/notebook-format";
-import type { FileChange } from "@/lib/remote";
+import { MAX_COMMIT_MESSAGE, type FileChange } from "@/lib/remote";
 import type { ChangeUnit } from "./batches";
 import type { RemoteNote } from "./reconcile";
 
@@ -34,10 +34,11 @@ export interface MigrationReport {
 }
 
 /**
- * GitHub keeps whole messages, but the notebook routes take up to 1,000
- * characters; a push of several commits adds ` (1,000 of 1,000)` at most.
+ * GitHub keeps whole messages, but the notebook routes take up to
+ * `MAX_COMMIT_MESSAGE` characters; a push of several commits adds
+ * ` (1,000 of 1,000)` at most.
  */
-const MAX_MESSAGE = 1000 - " (1,000 of 1,000)".length;
+const MAX_MESSAGE = MAX_COMMIT_MESSAGE - " (1,000 of 1,000)".length;
 
 /**
  * Plans converting the v1 data in a pulled notebook. The converted notes join

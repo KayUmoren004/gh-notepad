@@ -17,7 +17,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import type { Note } from "@/lib/device-store";
-import type { Session, Version } from "@/lib/history";
+import type { EditingSession, Version } from "@/lib/history";
 import { cn } from "@/lib/utils";
 import { changesLabel, sessionLabel, timeLabel, whenLabel } from "./format";
 import { LineDiff } from "./line-diff";
@@ -244,9 +244,9 @@ function VersionList({ history, onSelect }: { history: History; onSelect: (versi
           History needs a connection · showing the versions this device has
         </p>
       )}
-      <ul aria-label="Versions" className="min-h-0 flex-1 overflow-y-auto overscroll-contain py-1 pb-safe">
+      <ul aria-label="Versions" className="min-h-0 flex-1 overflow-y-auto overscroll-contain pt-1 pb-safe-1">
         {sessions.map((session) => (
-          <SessionRow key={session.versions[0].commit} session={session} login={store.account.login} onSelect={onSelect} />
+          <EditingSessionRow key={session.versions[0].commit} session={session} login={store.account.login} onSelect={onSelect} />
         ))}
       </ul>
     </div>
@@ -257,7 +257,7 @@ function VersionList({ history, onSelect }: { history: History; onSelect: (versi
 const row =
   "pressable flex w-full min-w-0 flex-1 flex-col gap-0.5 rounded-md px-3 py-2 text-left outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring/50 pointer-coarse:py-2.5";
 
-function SessionRow({ session, login, onSelect }: { session: Session; login: string; onSelect: (version: Version) => void }) {
+function EditingSessionRow({ session, login, onSelect }: { session: EditingSession; login: string; onSelect: (version: Version) => void }) {
   const [expanded, setExpanded] = useState(false);
   const latest = session.versions[0];
   const several = session.versions.length > 1;
@@ -412,7 +412,7 @@ function VersionView({
           ))}
       </div>
 
-      <div className="shrink-0 border-t p-3 pb-safe">
+      <div className="shrink-0 border-t px-3 pt-3 pb-safe-3">
         <AlertDialog open={confirming} onOpenChange={setConfirming}>
           <AlertDialogTrigger
             render={<Button variant="outline" className="w-full" />}

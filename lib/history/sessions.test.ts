@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { groupSessions, SESSION_GAP_MS, type Version } from ".";
+import { groupSessions, EDITING_SESSION_GAP_MS, type Version } from ".";
 
 const MINUTE = 60_000;
 const start = Date.parse("2026-11-03T10:00:00Z");
@@ -46,7 +46,7 @@ describe("groupSessions", () => {
     const versions = [version(0), version(10)];
     expect(groupSessions(versions)).toHaveLength(2);
     expect(groupSessions([version(0), version(9.99)])).toHaveLength(1);
-    expect(SESSION_GAP_MS).toBe(10 * MINUTE);
+    expect(EDITING_SESSION_GAP_MS).toBe(10 * MINUTE);
   });
 
   it("takes its threshold from the caller", () => {

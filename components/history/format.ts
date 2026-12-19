@@ -1,4 +1,4 @@
-import type { Session } from "@/lib/history";
+import type { EditingSession } from "@/lib/history";
 
 const numbers = new Intl.NumberFormat();
 const plural = new Intl.PluralRules("en");
@@ -40,6 +40,6 @@ export function hiddenLinesLabel(count: number): string {
 }
 
 /** The session's label in the list: when its last version was made, and how many it holds. */
-export function sessionLabel(session: Session, now = new Date()): string {
+export function sessionLabel(session: EditingSession, now = new Date()): string {
   return `${whenLabel(session.latest, now)} · ${changesLabel(session.versions.length)}`;
 }

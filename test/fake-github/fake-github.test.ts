@@ -164,6 +164,69 @@ describe("fake GitHub: OAuth web flow", () => {
   });
 });
 
+describe("fake GitHub: refreshing an expiring token", () => {
+  async function expiringGrant() {
+    let now = Date.parse("2026-11-03T12:00:00Z");
+    const github = createFakeGitHub({ now: () => now });
+    const app = github.addOAuthApp({ callbackUrl, expiringTokens: true });
+    github.addUser({ login: "octo-member" });
+    const redirect = await github.authorize(authorizeUrl(app.clientId), { login: "octo-member" });
+    const grant = await exchange(github, {
+      client_id: app.clientId,
+      client_secret: app.clientSecret,
+      code: redirect.searchParams.get("code") ?? "",
+      code_verifier: verifier,
+    });
+    return { github, app, grant, advance: (ms: number) => void (now += ms) };
+  }
+
+  it("trades the refresh token for a new pair, once: the old refresh token is spent", async () => {
+    const { github, app, grant, advance } = await expiringGrant();
+    advance(9 * 60 * 60 * 1000);
+    const refresh = { client_id: app.clientId, client_secret: app.clientSecret, grant_type: "refresh_token", refresh_token: String(grant.refresh_token) };
+
+    const renewed = await exchange(github, refresh);
+
+    expect(renewed).toMatchObject({ expires_in: 28800, refresh_token_expires_in: 15897600, token_type: "bearer", scope: "repo,read:user" });
+    expect(renewed.access_token).toMatch(/^ghu_/);
+    expect(renewed.refresh_token).toMatch(/^ghr_/);
+    expect(renewed.refresh_token).not.toBe(grant.refresh_token);
+    const user = await github.fetch("https://api.github.com/user", { headers: { authorization: `Bearer ${renewed.access_token}` } });
+    expect(user.status).toBe(200);
+    expect(await exchange(github, refresh)).toMatchObject({ error: "bad_refresh_token" });
+  });
+
+  it("refuses a refresh token that is unknown, expired, revoked or another app's", async () => {
+    const { github, app, grant } = await expiringGrant();
+    const other = github.addOAuthApp({ callbackUrl });
+    const refresh = (overrides: Record<string, string> = {}) =>
+      exchange(github, {
+        client_id: app.clientId,
+        client_secret: app.clientSecret,
+        grant_type: "refresh_token",
+        refresh_token: String(grant.refresh_token),
+        ...overrides,
+      });
+
+    expect(await refresh({ refresh_token: "ghr_unknown" })).toMatchObject({ error: "bad_refresh_token" });
+    expect(await refresh({ client_id: other.clientId, client_secret: other.clientSecret })).toMatchObject({ error: "bad_refresh_token" });
+    expect(await refresh({ client_secret: "wrong" })).toMatchObject({ error: "incorrect_client_credentials" });
+    github.revokeAccessTokens("octo-member");
+    expect(await refresh()).toMatchObject({ error: "bad_refresh_token" });
+
+    const fresh = await expiringGrant();
+    fresh.advance(15_897_600 * 1000);
+    expect(
+      await exchange(fresh.github, {
+        client_id: fresh.app.clientId,
+        client_secret: fresh.app.clientSecret,
+        grant_type: "refresh_token",
+        refresh_token: String(fresh.grant.refresh_token),
+      }),
+    ).toMatchObject({ error: "bad_refresh_token" });
+  });
+});
+
 describe("fake GitHub: REST API", () => {
   it("rejects /user without a token, the way GitHub does", async () => {
     const github = createFakeGitHub();

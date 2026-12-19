@@ -50,7 +50,7 @@ export function TopBar({ crumbs, onBack, backLabel = "Notes", children, classNam
           <Button
             variant="ghost"
             size="sm"
-            className="-ml-1 max-w-48 min-w-0 justify-start pl-1 text-muted-foreground md:hidden"
+            className="-ml-1 max-w-48 min-w-0 shrink justify-start pl-1 text-muted-foreground md:hidden"
             onClick={(event) => onBack({ instant: event.detail === 0 })}
           >
             <ChevronLeft aria-hidden className="size-5!" />
@@ -58,7 +58,8 @@ export function TopBar({ crumbs, onBack, backLabel = "Notes", children, classNam
           </Button>
         )}
         {crumbs && <Breadcrumb segments={crumbs} className="hidden md:block" />}
-        <div className="ml-auto flex min-w-0 shrink-0 items-center gap-1">{children}</div>
+        {/* At least as wide as its actions (min-width auto): on a narrow phone the back label and the sync label give way first. */}
+        <div className="ml-auto flex items-center gap-1">{children}</div>
       </div>
     </header>
   );

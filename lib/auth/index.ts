@@ -3,7 +3,15 @@ import { cookies } from "next/headers";
 import { authFromEnv } from "./auth";
 import type { Member } from "./session";
 
-export { authFromEnv, createAuth, type Auth, type AuthOptions, type CookieReader } from "./auth";
+export {
+  authFromEnv,
+  createAuth,
+  type ActiveSession,
+  type Auth,
+  type AuthOptions,
+  type CookieReader,
+  type SessionCookie,
+} from "./auth";
 export type { GitHubCredentials, Member, Session } from "./session";
 
 /**
