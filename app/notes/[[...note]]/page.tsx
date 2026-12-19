@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { notFound, redirect } from "next/navigation";
 import { NotesApp } from "@/components/notes/notes-app";
 import { getSignedInMember } from "@/lib/auth";
+import { devDataToggle } from "@/lib/dev-fixtures/gate";
 
 export const metadata: Metadata = { title: "Notes" };
 
@@ -16,10 +17,11 @@ export default async function NotesPage({ params }: PageProps<"/notes/[[...note]
   if (!member) redirect("/");
   const { note } = await params;
   if (note && note.length > 1) notFound();
+  const devData = await devDataToggle();
 
   return (
     <div data-app-shell className="flex h-dvh overflow-hidden px-safe">
-      <NotesApp member={{ id: member.id, login: member.login, avatarUrl: member.avatarUrl }} />
+      <NotesApp member={{ id: member.id, login: member.login, avatarUrl: member.avatarUrl }} devData={devData} />
     </div>
   );
 }

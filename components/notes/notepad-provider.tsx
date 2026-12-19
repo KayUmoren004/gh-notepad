@@ -1,8 +1,9 @@
 "use client";
 
 import { createContext, use, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
-import { openDeviceStore, type Account, type DeviceStore, type FailedAttachment, type Note } from "@/lib/device-store";
+import { deleteDeviceData, openDeviceStore, type Account, type DeviceStore, type FailedAttachment, type Note } from "@/lib/device-store";
 import { buildNotebookTrees, notebookName, recentNotes, type NotebookTree } from "@/lib/notebook-tree";
+import type { UiStateName } from "@/lib/dev-fixtures/states";
 import { createRemote, type Remote } from "@/lib/remote";
 import { createSyncEngine, type SyncEngine, type SyncStatus } from "@/lib/sync-engine";
 import { filterByTags, indexTags, type TagIndex } from "@/lib/tags";
@@ -29,16 +30,37 @@ export interface NotebookSummary {
 
 const NotepadContext = createContext<Notepad | null>(null);
 
+/** The device store and remote for the member's own notebooks. */
+async function openMemberNotepad(account: Account): Promise<{ store: DeviceStore; remote: Remote }> {
+  return { store: await openDeviceStore({ account }), remote: createRemote() };
+}
+
+/**
+ * The device store and remote for a fixture state of the development-only
+ * data toggle: the fixture module loads as its own chunk, only here, and the
+ * store is the fixture account's own, emptied first so every load starts from
+ * the fixture as it is. The member's notes are never touched.
+ */
+async function openFixtureNotepad(account: Account, state: UiStateName): Promise<{ store: DeviceStore; remote: Remote }> {
+  const { createFixtureRemote, uiState } = await import("@/lib/dev-fixtures");
+  await deleteDeviceData(account);
+  return { store: await openDeviceStore({ account }), remote: createFixtureRemote(uiState(state, { member: account.login })) };
+}
+
 /**
  * Opens the member's device store, starts background sync, and provides both
  * to everything inside. Renders `fallback` until the device's notes are loaded.
+ * With `fixture` (development only), `account` is the fixture's and the
+ * remote serves that fixture state instead of GitHub.
  */
 export function NotepadProvider({
   account,
+  fixture = null,
   fallback,
   children,
 }: {
   account: Account;
+  fixture?: UiStateName | null;
   fallback: ReactNode;
   children: ReactNode;
 }) {
@@ -49,13 +71,12 @@ export function NotepadProvider({
   useEffect(() => {
     let cancelled = false;
     let opened: Notepad | null = null;
-    openDeviceStore({ account: { id, login } }).then(
-      (store) => {
+    (fixture ? openFixtureNotepad({ id, login }, fixture) : openMemberNotepad({ id, login })).then(
+      ({ store, remote }) => {
         if (cancelled) {
           void store.close();
           return;
         }
-        const remote = createRemote();
         const engine = createSyncEngine({ store, remote });
         engine.start();
         opened = { store, engine, remote };
@@ -74,7 +95,7 @@ export function NotepadProvider({
       }
       setNotepad(null);
     };
-  }, [id, login]);
+  }, [id, login, fixture]);
 
   if (failed) {
     return (
