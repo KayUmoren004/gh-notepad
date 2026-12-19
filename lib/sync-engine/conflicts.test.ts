@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { readNote } from "@/lib/notebook-format";
+import { newShareId, SHARE_NOTE_FILE } from "@/lib/share";
 import { createWorld, type Device, type World } from "@/test/devices";
 
 const member = "octo-member";
@@ -142,5 +143,50 @@ describe("a note changed on two devices", () => {
     await laptop.sync();
     expect(laptop.store.note(id)).toMatchObject({ title: "Big ideas", body: "Alpha\n\nBravo\n\nCharlie\n\nDelta, from the phone\n" });
     expect(phone.engine.getConflicts()).toEqual([]);
+  });
+  it("a conflict copy of a shared note isn't shared: the link keeps showing the note", async () => {
+    const world = createWorld();
+    const { laptop, phone, id } = await sharedNote(world, "Plan");
+    const share = newShareId();
+    laptop.store.setShare(id, share);
+    await laptop.sync();
+    await phone.sync();
+    expect(phone.store.note(id)).toMatchObject({ share, synced: true });
+
+    laptop.store.editBody(id, "Alpha, from the laptop\n\nBravo\n\nCharlie\n");
+    phone.store.editBody(id, "Alpha, from the phone\n\nBravo\n\nCharlie\n");
+    await laptop.sync();
+    await phone.sync();
+
+    const copy = [...phone.store.getState().notes.values()].find((note) => note.title === "Plan (conflict copy)");
+    expect(copy).toMatchObject({ share: null, body: "Alpha, from the laptop\n\nBravo\n\nCharlie\n" });
+    expect(phone.store.note(id)).toMatchObject({ share });
+    const files = world.github.files(member, notebook);
+    expect(readNote(files["Plan (conflict copy).md"]).share).toBeNull();
+    expect(files["Plan (conflict copy).md"]).not.toContain("share");
+    const published = await world.shareStore.get(share, SHARE_NOTE_FILE);
+    expect(JSON.parse(new TextDecoder().decode(published?.bytes))).toMatchObject({
+      title: "Plan",
+      html: expect.stringContaining("Alpha, from the phone"),
+    });
+  });
+
+  it("a conflict copy made outside the Trash doesn't carry the note's trashed date", async () => {
+    const world = createWorld();
+    const { laptop, phone, id } = await sharedNote(world, "Plan");
+
+    // The laptop edits the note, then trashes it; the phone renames it and edits the same line.
+    laptop.store.editBody(id, "Alpha, from the laptop\n\nBravo\n\nCharlie\n");
+    laptop.store.trashNote(id);
+    phone.store.rename(id, "Plan, renamed");
+    phone.store.editBody(id, "Alpha, from the phone\n\nBravo\n\nCharlie\n");
+    await laptop.sync();
+    await phone.sync();
+
+    const copy = [...phone.store.getState().notes.values()].find((note) => note.title.includes("(conflict copy)"));
+    expect(copy).toMatchObject({ folder: "", trashed: null, body: "Alpha, from the laptop\n\nBravo\n\nCharlie\n" });
+    const file = Object.entries(world.github.files(member, notebook)).find(([path]) => path.includes("(conflict copy)"));
+    expect(file?.[0]).not.toMatch(/^\.trash\//);
+    expect(readNote(file?.[1] ?? "").trashed).toBeNull();
   });
 });
