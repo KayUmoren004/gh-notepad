@@ -15,8 +15,9 @@ export default async function InviteOnlyPage({ searchParams }: PageProps<"/invit
 
   return (
     <main className="flex min-h-svh items-center justify-center px-safe">
-      <div className="flex w-full max-w-sm animate-enter flex-col items-center gap-6 px-6 py-16 text-center">
-        <div className="flex size-12 items-center justify-center rounded-full bg-muted text-muted-foreground">
+      <div className="flex w-full max-w-sm flex-col items-center gap-6 px-6 py-16 text-center">
+        {/* Only the icon rises in: the words are there from the first paint. */}
+        <div className="flex size-12 animate-enter items-center justify-center rounded-full bg-muted text-muted-foreground">
           <LockKeyhole className="size-5" aria-hidden="true" />
         </div>
 

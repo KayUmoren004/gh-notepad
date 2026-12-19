@@ -415,7 +415,7 @@ function RenameField({
       onBlur={() => finish(true)}
       autoComplete="off"
       enterKeyHint="done"
-      className="h-7 min-w-0 flex-1 rounded-sm bg-background px-1 text-base text-foreground ring-1 ring-ring/60 outline-none md:h-5 md:text-sm"
+      className="h-7 min-w-0 flex-1 rounded-sm bg-background px-1 text-base text-foreground ring-1 ring-ring/60 outline-none md:pointer-fine:h-5 md:pointer-fine:text-sm"
     />
   );
 }
