@@ -16,22 +16,15 @@ export {
   MAX_VERSIONS,
   PERSONAL_NOTEBOOK,
   type CommitOutcome,
-  type FileChange,
   type FileVersion,
   type MemberGitHub,
   type NotebookBlob,
   type NotebookFile,
-  type NotebookLocation,
-  type RepositoryName,
 } from "./notebooks";
 export {
   NOTEBOOK_TOPIC,
-  type Collaborator,
   type CreateNotebookOutcome,
   type InviteOutcome,
-  type Notebook,
-  type NotebookInvitation,
-  type NotebookRepository,
   type SharedNotebooksGitHub,
 } from "./shared-notebooks";
 

@@ -1,6 +1,6 @@
 import { attachmentContentType } from "@/lib/attachments";
-import type { MemberGitHub, NotebookLocation, RepositoryName } from "@/lib/github-gateway";
-import { readNote, titleOfPath } from "@/lib/notebook-format";
+import type { MemberGitHub } from "@/lib/github-gateway";
+import { notebookId, readNote, titleOfPath, type NotebookRef, type NotebookRepository } from "@/lib/notebook-format";
 import type { ShareFile, ShareStore } from "@/lib/share-store";
 import { renderShareHtml } from "./render";
 import { isShareId } from "./share-id";
@@ -30,7 +30,8 @@ export type PublishOutcome =
 
 export type RevokeOutcome = { status: "revoked" } | { status: "taken" };
 
-const notebookKey = ({ owner, repo }: RepositoryName) => `${owner}/${repo}`.toLowerCase();
+/** Which notebook a published copy came from: the notebook's id. */
+const notebookKey = ({ owner, repo }: NotebookRepository) => notebookId(owner, repo);
 
 async function publishedNote(store: ShareStore, id: string): Promise<PublishedNote | null> {
   const file = await store.get(id, SHARE_NOTE_FILE);
@@ -55,7 +56,7 @@ export async function publishShare({
   store,
 }: {
   gitHub: MemberGitHub;
-  notebook: NotebookLocation;
+  notebook: NotebookRef;
   path: string;
   store: ShareStore;
 }): Promise<PublishOutcome> {
@@ -99,7 +100,7 @@ export async function revokeShare({
   id,
   store,
 }: {
-  notebook: RepositoryName;
+  notebook: NotebookRepository;
   id: string;
   store: ShareStore;
 }): Promise<RevokeOutcome> {

@@ -6,7 +6,9 @@ import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { RemoteError, type Collaborator, type NotebookInvitation } from "@/lib/remote";
+import { formatNumber } from "@/lib/format";
+import { sameLogin } from "@/lib/notebook-format";
+import { RemoteError, type Collaborator, type NotebookInvitation, type NotebookRepository } from "@/lib/remote";
 import { cn } from "@/lib/utils";
 import { usernameToInvite } from "./notebook-name";
 
@@ -111,7 +113,7 @@ export function NotebookSettingsDialog({
                 key: person.login,
                 login: person.login,
                 avatarUrl: person.avatarUrl,
-                tag: person.role === "owner" ? "Owner" : person.login.toLowerCase() === store.account.login.toLowerCase() ? "You" : null,
+                tag: person.role === "owner" ? "Owner" : sameLogin(person.login, store.account.login) ? "You" : null,
                 action:
                   owner && person.role !== "owner"
                     ? {
@@ -164,7 +166,7 @@ function InviteForm({
   notebook,
   onInvited,
 }: {
-  notebook: { owner: string; repo: string };
+  notebook: NotebookRepository;
   onInvited: (invitation: NotebookInvitation) => void;
 }) {
   const { remote } = useNotepad();
@@ -253,7 +255,7 @@ function PeopleList({ heading, people }: { heading: string; people: Person[] }) 
     <section aria-labelledby={headingId} className="flex flex-col gap-1">
       <h3 id={headingId} className="flex items-baseline gap-2 text-xs font-medium text-muted-foreground select-none">
         {heading}
-        <span className="tabular-nums">{people.length.toLocaleString()}</span>
+        <span className="tabular-nums">{formatNumber(people.length)}</span>
       </h3>
       <ul className="-mx-1 flex max-h-56 flex-col overflow-y-auto overscroll-contain">
         {people.map((person) => (

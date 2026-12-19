@@ -1,6 +1,7 @@
 import "server-only";
+import { isPersonalNotebook, sameLogin, type NotebookRepository } from "@/lib/notebook-format";
+import type { Collaborator, NotebookInvitation, RemoteNotebook as Notebook } from "@/lib/remote";
 import { GitHubError, record, text, type ApiCall } from "./http";
-import { PERSONAL_NOTEBOOK } from "./notebooks";
 
 /**
  * The GitHub side of shared notebooks (ADR 0004, research §6): creating them,
@@ -17,39 +18,6 @@ const SHARED_NOTEBOOK_DESCRIPTION = "A shared notebook, kept by gh-notepad";
 /** Pages of 100 (GitHub's maximum), and a bound so a misbehaving `Link` header can't loop forever. */
 const PER_PAGE = 100;
 const MAX_PAGES = 50;
-
-/** A notebook the member can open. */
-export interface Notebook {
-  owner: string;
-  repo: string;
-  /** The branch the app reads and writes: the repository's default branch. */
-  branch: string;
-  /** `personal` for the member's own `my-notes`; every other notebook is shared. */
-  kind: "personal" | "shared";
-  /** Whether the member owns the notebook (and manages its collaborators) or collaborates on it. */
-  role: "owner" | "collaborator";
-}
-
-/** Which notebook an operation acts on. */
-export type NotebookRepository = Pick<Notebook, "owner" | "repo">;
-
-export interface Collaborator {
-  login: string;
-  avatarUrl: string;
-  role: "owner" | "collaborator";
-}
-
-/** An open invitation to collaborate on a notebook, until the invitee accepts it or it is cancelled. */
-export interface NotebookInvitation {
-  id: number;
-  notebook: NotebookRepository;
-  invitee: string;
-  inviter: string;
-  /** ISO 8601, as GitHub sent it. */
-  createdAt: string;
-  /** GitHub expires pending invitations after 7 days; an expired one can't be accepted. */
-  expired: boolean;
-}
 
 export type CreateNotebookOutcome = { status: "created"; notebook: Notebook } | { status: "name-taken" };
 
@@ -88,10 +56,6 @@ const segment = encodeURIComponent;
 
 function repoPath({ owner, repo }: NotebookRepository): string {
   return `/repos/${segment(owner)}/${segment(repo)}`;
-}
-
-function sameLogin(a: string, b: string): boolean {
-  return a.toLowerCase() === b.toLowerCase();
 }
 
 /** The `rel="next"` URL of a `Link` header, if any. */
@@ -142,7 +106,7 @@ export function sharedNotebooksGitHub(api: ApiCall, login: string): SharedNotebo
     const topics = Array.isArray(body.topics) ? body.topics : [];
     const owned = sameLogin(owner, login);
     // The personal notebook is a notebook whether or not it carries the topic.
-    const personal = owned && repo.toLowerCase() === PERSONAL_NOTEBOOK;
+    const personal = isPersonalNotebook({ owner, repo }, login);
     if (!personal && !topics.includes(NOTEBOOK_TOPIC)) return null;
     return { owner, repo, branch, kind: personal ? "personal" : "shared", role: owned ? "owner" : "collaborator" };
   }

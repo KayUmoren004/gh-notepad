@@ -4,33 +4,27 @@ import {
   type ApiErrorBody,
   type AttachmentBlobResponse,
   type BlobsResponse,
+  type Collaborator,
+  type CollaboratorsResponse,
   type CommitResponse,
   type FileAtResponse,
   type FileChange,
   type FilesResponse,
   type HeadResponse,
+  type InvitationsResponse,
+  type InviteResponse,
+  type RemoteNotebook,
+  type NotebookInvitation,
   type NotebookRef,
+  type NotebookRepository,
+  type NotebookResponse,
+  type NotebooksResponse,
   type RemoteFile,
   type RevokeShareResponse,
   type ShareResponse,
   type RemoteVersion,
   type VersionsResponse,
 } from "./contract";
-// Type-only: the shared-notebook routes' reply shapes, erased at build time, so nothing server-only is loaded.
-import type {
-  Collaborator,
-  CollaboratorsResponse,
-  InvitationsResponse,
-  InviteResponse,
-  Notebook as RemoteNotebook,
-  NotebookInvitation,
-  NotebookRepository,
-  NotebookResponse,
-  NotebooksResponse,
-} from "@/lib/shared-notebooks-api";
-
-export type { Collaborator, InviteResponse, NotebookInvitation, NotebookRepository, RemoteNotebook };
-
 /**
  * Why a remote call failed, in the terms sync acts on:
  * - `offline`: the app's server couldn't be reached; try again on reconnect.

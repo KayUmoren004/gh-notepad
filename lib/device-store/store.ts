@@ -6,6 +6,7 @@ import {
   isInsideOrSelf,
   isTrashPath,
   movedPath,
+  notebookId,
   notePath,
   originalPath,
   PERSONAL_NOTEBOOK,
@@ -20,6 +21,7 @@ import {
   UNTITLED,
   writeNote,
   type NoteFields,
+  type NotebookRef,
 } from "@/lib/notebook-format";
 import { canonicalTags, indexTags } from "@/lib/tags";
 import {
@@ -34,6 +36,7 @@ import {
 import { createVersionCache, type VersionCache } from "./version-cache";
 
 export type { AgreedVersion } from "./database";
+export { notebookId } from "@/lib/notebook-format";
 
 /** The GitHub account whose device data this is. */
 export interface Account {
@@ -102,12 +105,6 @@ export interface FailedAttachment {
   path: string;
   /** Why, in the member's words: the refusal the notebook route gave. */
   reason: string;
-}
-
-export interface NotebookLocation {
-  owner: string;
-  repo: string;
-  branch: string;
 }
 
 export interface Notebook {
@@ -186,7 +183,7 @@ export interface PendingAttachment {
 export interface SyncLedger {
   notebook: (id: string) => Notebook | undefined;
   /** Records where a notebook lives on GitHub, once it has been found or created. */
-  locate: (id: string, location: NotebookLocation) => void;
+  locate: (id: string, location: NotebookRef) => void;
   records: (notebook: string) => SyncRecord[];
   /** The folders kept on their own, by path. */
   folders: (notebook: string) => FolderRecord[];
@@ -248,7 +245,7 @@ export interface DeviceStore {
   subscribe: (listener: () => void) => () => void;
   note: (id: string) => Note | undefined;
   /** Where a notebook is on GitHub, for the UI's own remote calls (history, attachments, share links); `null` until sync has located it. */
-  notebookRef: (id: string) => NotebookLocation | null;
+  notebookRef: (id: string) => NotebookRef | null;
   /** The notebook's head commit as this device last pulled or pushed it; `null` before the first sync. Changes are announced through `subscribe`. */
   notebookHead: (id: string) => string | null;
 
@@ -361,11 +358,6 @@ interface Entry {
   persisted: number;
   /** Parsed `row.text`, kept until the text changes. */
   parsed: { text: string; fields: NoteFields };
-}
-
-/** A notebook's id on the device: its repository's full name, lowercased (GitHub matches names case-insensitively). */
-export function notebookId(owner: string, repo: string): string {
-  return `${owner}/${repo}`.toLowerCase();
 }
 
 export function personalNotebookId(login: string): string {

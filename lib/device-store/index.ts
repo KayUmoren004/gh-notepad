@@ -52,7 +52,6 @@ export {
   type NewAttachment,
   type Note,
   type Notebook,
-  type NotebookLocation,
   type PendingAttachment,
   type PullChange,
   type SyncLedger,

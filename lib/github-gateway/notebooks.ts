@@ -1,6 +1,7 @@
 import "server-only";
 import { createHash } from "node:crypto";
-import { PERSONAL_NOTEBOOK } from "@/lib/notebook-format";
+import { PERSONAL_NOTEBOOK, type NotebookRef, type NotebookRepository } from "@/lib/notebook-format";
+import type { FileChange } from "@/lib/remote";
 import { GitHubError, record, text, type ApiCall } from "./http";
 
 /** The personal notebook's repository name, in the member's own account (`lib/notebook-format` owns it). */
@@ -9,25 +10,12 @@ export { PERSONAL_NOTEBOOK };
 /** Blob reads in flight at once, well under GitHub's 100 concurrent requests. */
 const BLOB_CONCURRENCY = 8;
 
-/** Where a notebook lives: a repository and the branch the app reads and writes. */
-export interface NotebookLocation {
-  owner: string;
-  repo: string;
-  branch: string;
-}
-
-/** A notebook's repository, for reads that name a commit rather than a branch. */
-export type RepositoryName = Pick<NotebookLocation, "owner" | "repo">;
-
 /** A file in a notebook at some commit. */
 export interface NotebookFile {
   path: string;
   /** Git blob SHA: equal SHAs mean equal content. */
   sha: string;
 }
-
-/** Text goes inline in the tree; a binary file is a blob stored first and named by `sha`. */
-export type FileChange = { path: string; content: string } | { path: string; sha: string } | { path: string; delete: true };
 
 /** An attachment's bytes as the notebook holds them. */
 export interface NotebookBlob {
@@ -59,41 +47,41 @@ export type CommitOutcome =
 /** Notebook operations on GitHub, acting as one signed-in member. */
 export interface MemberGitHub {
   /** The member's personal notebook (`<login>/my-notes`), created private with an initial commit if missing. */
-  ensurePersonalNotebook: () => Promise<NotebookLocation>;
+  ensurePersonalNotebook: () => Promise<NotebookRef>;
   /**
    * The branch's head commit. With the `known` commit it is a conditional
    * request: an unchanged branch answers 304, which costs no rate limit.
    */
-  getHead: (notebook: NotebookLocation, known: string | null) => Promise<{ commit: string; changed: boolean }>;
+  getHead: (notebook: NotebookRef, known: string | null) => Promise<{ commit: string; changed: boolean }>;
   /** Every file in the notebook at `commit`. */
-  listFiles: (notebook: RepositoryName, commit: string) => Promise<NotebookFile[]>;
+  listFiles: (notebook: NotebookRepository, commit: string) => Promise<NotebookFile[]>;
   /** The content of text blobs (notes), by SHA. */
-  readTextBlobs: (notebook: RepositoryName, shas: readonly string[]) => Promise<Record<string, string>>;
+  readTextBlobs: (notebook: NotebookRepository, shas: readonly string[]) => Promise<Record<string, string>>;
   /**
    * Commits every change at once on top of `base` and moves the branch to it,
    * never forcing: if someone else moved the branch first, nothing changes and
    * the outcome is `branch-moved`.
    */
   commitChanges: (
-    notebook: NotebookLocation,
+    notebook: NotebookRef,
     commit: { base: string; message: string; changes: readonly FileChange[] },
   ) => Promise<CommitOutcome>;
   /** Stores bytes as a blob in the notebook's repository, to name in a later commit; returns its SHA. */
-  storeBlob: (notebook: RepositoryName, bytes: Uint8Array) => Promise<string>;
+  storeBlob: (notebook: NotebookRepository, bytes: Uint8Array) => Promise<string>;
   /**
    * The file at `path` on the branch, as bytes, or `null` if the branch has
    * none. With the blob `sha` the branch isn't consulted: a blob never changes.
    */
-  readBlob: (notebook: NotebookLocation, path: string, sha: string | null) => Promise<NotebookBlob | null>;
+  readBlob: (notebook: NotebookRef, path: string, sha: string | null) => Promise<NotebookBlob | null>;
   /**
    * Every commit on the branch that touched the file at `path`, newest first,
    * following the file back through renames and moves (GitHub's listing by
    * path stops at a rename; each rename's `previous_filename` continues it).
    * Bounded by `MAX_VERSIONS`.
    */
-  listVersions: (notebook: NotebookLocation, path: string) => Promise<FileVersion[]>;
+  listVersions: (notebook: NotebookRef, path: string) => Promise<FileVersion[]>;
   /** The file's text at `commit`, or `null` if that commit has no file at `path`. */
-  readFileAt: (notebook: RepositoryName, commit: string, path: string) => Promise<string | null>;
+  readFileAt: (notebook: NotebookRepository, commit: string, path: string) => Promise<string | null>;
 }
 
 /** Git's blob SHA for UTF-8 text, so callers can recognise their own content in later listings. */
@@ -106,7 +94,7 @@ export function gitBlobSha(content: string): string {
 
 const segment = encodeURIComponent;
 
-function repoPath({ owner, repo }: { owner: string; repo: string }): string {
+function repoPath({ owner, repo }: NotebookRepository): string {
   return `/repos/${segment(owner)}/${segment(repo)}`;
 }
 
@@ -140,7 +128,7 @@ function versionOf(entry: Record<string, unknown>, path: string): FileVersion | 
   };
 }
 
-function locationOf(body: Record<string, unknown>): NotebookLocation {
+function locationOf(body: Record<string, unknown>): NotebookRef {
   const owner = text(record(body.owner).login);
   const repo = text(body.name);
   const branch = text(body.default_branch);

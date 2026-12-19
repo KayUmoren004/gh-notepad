@@ -6,8 +6,6 @@ import {
   GitHubError,
   type GitHubGateway,
   type MemberGitHub,
-  type NotebookLocation,
-  type RepositoryName,
   type SharedNotebooksGitHub,
 } from "@/lib/github-gateway";
 import {
@@ -18,7 +16,14 @@ import {
   isAttachmentPath,
   sizeLimitMessage,
 } from "@/lib/attachments";
-import { isAccountName, isNotePath, isPersonalNotebook, isRepositoryName, isSafePath } from "@/lib/notebook-format";
+import {
+  isAccountName,
+  isNotePath,
+  isPersonalNotebook,
+  isRepositoryName,
+  isSafePath,
+  type NotebookRepository,
+} from "@/lib/notebook-format";
 import { ApiFailure, invalid, jsonBody, pathSegments, reply, routeHandler, type RouteContext } from "@/lib/route-kit";
 import { isShareId, publishShare, revokeShare, shareUrl } from "@/lib/share";
 import { shareStoreFromEnv, type ShareStore } from "@/lib/share-store";
@@ -157,7 +162,7 @@ export function createNotebookApi({
     { session, gitHub }: { session: Session; gitHub: SharedNotebooksGitHub },
     owner: string,
     repo: string,
-  ): Promise<RepositoryName> {
+  ): Promise<NotebookRepository> {
     if (!isAccountName(owner) || !isRepositoryName(repo)) throw invalid("Invalid notebook");
     if (isPersonalNotebook({ owner, repo }, session.member.login)) return { owner, repo };
     const key = `${session.member.login}\u0000${owner}/${repo}`.toLowerCase();
@@ -168,12 +173,12 @@ export function createNotebookApi({
     return { owner: notebook.owner, repo: notebook.repo };
   }
 
-  async function branchOf(
+  async function notebookRefOf(
     member: { session: Session; gitHub: SharedNotebooksGitHub },
     owner: string,
     repo: string,
     branch: unknown,
-  ): Promise<NotebookLocation> {
+  ): Promise<NotebookRef> {
     if (typeof branch !== "string" || !isBranch(branch)) throw invalid("Invalid branch");
     const notebook = await notebookOf(member, owner, repo);
     return { ...notebook, branch };
@@ -191,7 +196,7 @@ export function createNotebookApi({
 
     if (segments.length === 4 && segments[2] === ATTACHMENTS_DIR && request.method === "GET") {
       const member = await signedIn(context);
-      const notebook = await branchOf(member, segments[0], segments[1], url.searchParams.get("branch"));
+      const notebook = await notebookRefOf(member, segments[0], segments[1], url.searchParams.get("branch"));
       return serveAttachment(request, member.gitHub, notebook, segments[3]);
     }
 
@@ -217,7 +222,7 @@ export function createNotebookApi({
     }
 
     if (action === "head" && request.method === "GET") {
-      const notebook = await branchOf(member, owner, repo, url.searchParams.get("branch"));
+      const notebook = await notebookRefOf(member, owner, repo, url.searchParams.get("branch"));
       const known = url.searchParams.get("known");
       if (known !== null && !SHA.test(known)) throw invalid("Invalid commit");
       const head: HeadResponse = await gitHub.getHead(notebook, known);
@@ -243,7 +248,7 @@ export function createNotebookApi({
     }
 
     if (action === "versions" && request.method === "GET") {
-      const notebook = await branchOf(member, owner, repo, url.searchParams.get("branch"));
+      const notebook = await notebookRefOf(member, owner, repo, url.searchParams.get("branch"));
       const path = url.searchParams.get("path") ?? "";
       if (!isSafePath(path)) throw invalid("Unsafe path");
       const versions: VersionsResponse = { versions: await gitHub.listVersions(notebook, path) };
@@ -264,7 +269,7 @@ export function createNotebookApi({
 
     if (action === "commits" && request.method === "POST") {
       const body = await jsonBody(request);
-      const notebook = await branchOf(member, owner, repo, body.branch);
+      const notebook = await notebookRefOf(member, owner, repo, body.branch);
       const base = typeof body.base === "string" ? body.base : "";
       const message = typeof body.message === "string" ? body.message.trim() : "";
       if (!SHA.test(base)) throw invalid("Invalid base commit");
@@ -279,7 +284,7 @@ export function createNotebookApi({
 
     if (action === "share" && request.method === "POST") {
       const body = await jsonBody(request);
-      const notebook = await branchOf(member, owner, repo, body.branch);
+      const notebook = await notebookRefOf(member, owner, repo, body.branch);
       const path = typeof body.path === "string" ? body.path : "";
       if (!isSafePath(path) || !isNotePath(path)) throw invalid("Not a note");
       const outcome = await inShareStore(() => publishShare({ gitHub, notebook, path, store: shareStore }));
@@ -325,7 +330,7 @@ export function createNotebookApi({
   async function serveAttachment(
     request: NextRequest,
     gitHub: MemberGitHub,
-    notebook: NotebookLocation,
+    notebook: NotebookRef,
     name: string,
   ): Promise<Response> {
     const path = `${ATTACHMENTS_DIR}/${name}`;

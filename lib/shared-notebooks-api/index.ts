@@ -1,26 +1,34 @@
 import "server-only";
 import type { NextRequest } from "next/server";
 import { authFromEnv, type ActiveSession, type CookieReader } from "@/lib/auth";
+import { gatewayFromEnv, GitHubError, type GitHubGateway, type SharedNotebooksGitHub } from "@/lib/github-gateway";
 import {
-  gatewayFromEnv,
-  GitHubError,
-  type Collaborator,
-  type GitHubGateway,
-  type Notebook,
-  type NotebookInvitation,
+  isAccountName,
+  isPersonalNotebook,
+  isRepositoryName,
+  isUsername,
+  PERSONAL_NOTEBOOK,
+  sameLogin,
   type NotebookRepository,
-  type SharedNotebooksGitHub,
-} from "@/lib/github-gateway";
-import { isAccountName, isPersonalNotebook, isRepositoryName, isUsername, PERSONAL_NOTEBOOK } from "@/lib/notebook-format";
+} from "@/lib/notebook-format";
+import type {
+  CollaboratorsResponse,
+  InvitationsResponse,
+  InviteResponse,
+  NotebookResponse,
+  NotebooksResponse,
+  SharedNotebooksErrorCode,
+} from "@/lib/remote";
 import { ApiFailure, done, invalid, jsonBody, pathSegments, reply, routeHandler, type RouteContext } from "@/lib/route-kit";
 
 /**
  * The shared-notebook routes: thin adapters between the app and the GitHub
  * gateway. They read the member's session, check every login, notebook name
  * and id before it reaches GitHub, and map GitHub's failures to the error
- * bodies below. Only a notebook's owner may invite, list invitations, cancel
- * them or remove collaborators; GitHub enforces that and the routes pass its
- * refusal on as `forbidden`.
+ * bodies of the route contract (`lib/remote/contract.ts`, which holds every
+ * reply shape below). Only a notebook's owner may invite, list invitations,
+ * cancel them or remove collaborators; GitHub enforces that and the routes
+ * pass its refusal on as `forbidden`.
  *
  *   GET    /api/notebooks                                        → NotebooksResponse
  *   POST   /api/notebooks                   { name }             → 201 NotebookResponse   create a shared notebook
@@ -35,50 +43,6 @@ import { ApiFailure, done, invalid, jsonBody, pathSegments, reply, routeHandler,
  */
 export interface SharedNotebooksApi {
   handle: (request: NextRequest) => Promise<Response>;
-}
-
-export type { Collaborator, Notebook, NotebookInvitation, NotebookRepository };
-
-export interface NotebooksResponse {
-  notebooks: Notebook[];
-}
-
-export interface NotebookResponse {
-  notebook: Notebook;
-}
-
-export interface CollaboratorsResponse {
-  collaborators: Collaborator[];
-}
-
-export interface InvitationsResponse {
-  invitations: NotebookInvitation[];
-}
-
-export type InviteResponse = { status: "invited"; invitation: NotebookInvitation } | { status: "already-collaborator" };
-
-export type SharedNotebooksErrorCode =
-  /** A name, login or id the routes refused before asking GitHub. */
-  | "invalid"
-  /** No session, or GitHub no longer accepts its token: sign in again. */
-  | "signed_out"
-  /** GitHub refused: only the notebook's owner may do that, or a cross-site request. */
-  | "forbidden"
-  | "not_found"
-  /** GitHub has no account by that username. */
-  | "no_such_user"
-  /** The member already has a repository by that name. */
-  | "name_taken"
-  /** GitHub refused the request as invalid; `message` is GitHub's. */
-  | "rejected"
-  | "rate_limited"
-  | "github_unavailable";
-
-export interface SharedNotebooksErrorBody {
-  error: SharedNotebooksErrorCode;
-  message: string;
-  /** Seconds, for `rate_limited`. */
-  retryAfter?: number;
 }
 
 export interface SharedNotebooksApiOptions {
@@ -101,7 +65,6 @@ export function sharedNotebooksApiFromEnv(
 
 const INVITATION_ID = /^[1-9][0-9]{0,15}$/;
 
-const sameLogin = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 
 /** A GitHub login: a username to invite (typed by the member, so `@` and spaces are forgiven), or an existing account. */
 function login(value: unknown, kind: "username" | "account"): string {

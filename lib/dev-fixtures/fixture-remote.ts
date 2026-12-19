@@ -1,3 +1,4 @@
+import { notebookId, type NotebookRepository } from "@/lib/notebook-format";
 import type { NotebookRef, Remote, RemoteFile, RemoteNotebook, RemoteVersion } from "@/lib/remote";
 import type { FixtureNotebook, UiState } from "./ui-states";
 
@@ -31,7 +32,7 @@ export function fixtureSha(content: string): string {
   return out;
 }
 
-const key = ({ owner, repo }: { owner: string; repo: string }) => `${owner}/${repo}`.toLowerCase();
+const key = ({ owner, repo }: NotebookRepository) => notebookId(owner, repo);
 
 /**
  * A `Remote` that answers from a fixture state held in memory, for the
@@ -69,7 +70,7 @@ export function createFixtureRemote(state: UiState): Remote {
     notebooks.set(key(notebook), history);
   }
 
-  function find(ref: { owner: string; repo: string }): NotebookHistory {
+  function find(ref: NotebookRepository): NotebookHistory {
     const history = notebooks.get(key(ref));
     if (!history) throw new Error(`The fixture has no notebook ${ref.owner}/${ref.repo}`);
     return history;

@@ -1,15 +1,13 @@
 /**
- * The wire contract between the client-side remote and the notebook route
- * handlers under `/api/notebooks/`. Both sides import these types; nothing in
- * it is GitHub's shape.
+ * The wire contract between the client-side remote and the route handlers
+ * under `/api/notebooks/` and `/api/invitations/`: the notebook routes
+ * (`lib/notebook-api`) and the shared-notebook routes
+ * (`lib/shared-notebooks-api`). Both sides import these types, and the GitHub
+ * gateway answers in them; nothing in it is GitHub's shape.
  */
+import type { NotebookRef, NotebookRepository } from "@/lib/notebook-format";
 
-/** Where a notebook lives: a repository and the branch the app reads and writes. */
-export interface NotebookRef {
-  owner: string;
-  repo: string;
-  branch: string;
-}
+export type { NotebookRef, NotebookRepository };
 
 /** A file in a notebook at some commit. Equal SHAs mean equal content. */
 export interface RemoteFile {
@@ -136,9 +134,83 @@ export const MAX_CHANGES_PER_COMMIT = 1000;
 /** The longest commit message, in characters, a `commits` request may carry. */
 export const MAX_COMMIT_MESSAGE = 1000;
 
+/* ----------------------------------------------------- Shared-notebook routes */
+
+/** A notebook the member can open. */
+export interface RemoteNotebook {
+  owner: string;
+  repo: string;
+  /** The branch the app reads and writes: the repository's default branch. */
+  branch: string;
+  /** `personal` for the member's own `my-notes`; every other notebook is shared. */
+  kind: "personal" | "shared";
+  /** Whether the member owns the notebook (and manages its collaborators) or collaborates on it. */
+  role: "owner" | "collaborator";
+}
+
+export interface Collaborator {
+  login: string;
+  avatarUrl: string;
+  role: "owner" | "collaborator";
+}
+
+/** An open invitation to collaborate on a notebook, until the invitee accepts it or it is cancelled. */
+export interface NotebookInvitation {
+  id: number;
+  notebook: NotebookRepository;
+  invitee: string;
+  inviter: string;
+  /** ISO 8601, as GitHub sent it. */
+  createdAt: string;
+  /** GitHub expires pending invitations after 7 days; an expired one can't be accepted. */
+  expired: boolean;
+}
+
+export interface NotebooksResponse {
+  notebooks: RemoteNotebook[];
+}
+
+export interface NotebookResponse {
+  notebook: RemoteNotebook;
+}
+
+export interface CollaboratorsResponse {
+  collaborators: Collaborator[];
+}
+
+export interface InvitationsResponse {
+  invitations: NotebookInvitation[];
+}
+
+export type InviteResponse = { status: "invited"; invitation: NotebookInvitation } | { status: "already-collaborator" };
+
+export type SharedNotebooksErrorCode =
+  /** A name, login or id the routes refused before asking GitHub. */
+  | "invalid"
+  /** No session, or GitHub no longer accepts its token: sign in again. */
+  | "signed_out"
+  /** GitHub refused: only the notebook's owner may do that, or a cross-site request. */
+  | "forbidden"
+  | "not_found"
+  /** GitHub has no account by that username. */
+  | "no_such_user"
+  /** The member already has a repository by that name. */
+  | "name_taken"
+  /** GitHub refused the request as invalid; `message` is GitHub's. */
+  | "rejected"
+  | "rate_limited"
+  | "github_unavailable";
+
+export interface SharedNotebooksErrorBody {
+  error: SharedNotebooksErrorCode;
+  message: string;
+  /** Seconds, for `rate_limited`. */
+  retryAfter?: number;
+}
+
 export const routes = {
   personalNotebook: "/api/notebooks/personal",
-  notebook: ({ owner, repo }: { owner: string; repo: string }) =>
+  notebook: ({ owner, repo }: NotebookRepository) =>
     `/api/notebooks/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`,
   /** The shared-notebook routes (`lib/shared-notebooks-api`): the member's notebooks, and their invitations. */
   notebooks: "/api/notebooks",

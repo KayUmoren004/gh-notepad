@@ -1,4 +1,4 @@
-import { routes } from "@/lib/remote";
+import { routes, type NotebookRef } from "@/lib/remote";
 
 /** The image types a note may attach, with the extension each is stored under. */
 const IMAGE_TYPES: ReadonlyMap<string, string> = new Map([
@@ -159,11 +159,7 @@ export function removeImageLinks(markdown: string, path: string): string {
  * which needs the member's session. With the blob `sha` the response can be
  * cached for good; without, it is revalidated now and then.
  */
-export function attachmentUrl(
-  notebook: { owner: string; repo: string; branch: string },
-  path: string,
-  sha?: string,
-): string {
+export function attachmentUrl(notebook: NotebookRef, path: string, sha?: string): string {
   const query = new URLSearchParams({ branch: notebook.branch });
   if (sha) query.set("sha", sha);
   const name = path.slice(ATTACHMENTS_DIR.length + 1);
