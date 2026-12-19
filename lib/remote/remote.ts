@@ -80,8 +80,8 @@ export interface Remote {
   storeAttachment: (notebook: NotebookRef, attachment: { type: string; bytes: Blob }) => Promise<string>;
   /** Publishes, or republishes, the share link copy of the note at `path` as it stands at the notebook's head. */
   publishShare: (notebook: NotebookRef, path: string) => Promise<ShareResponse>;
-  /** Removes the published copy under share id `id`. */
-  revokeShare: (notebook: NotebookRef, id: string) => Promise<void>;
+  /** Removes the published copy under share id `id`; `forGood` when the member stops sharing, so nothing publishes under it again. */
+  revokeShare: (notebook: NotebookRef, id: string, options?: { forGood?: boolean }) => Promise<void>;
 
   /** Every notebook the member owns or collaborates on (the personal notebook among them once it exists). */
   listNotebooks: () => Promise<RemoteNotebook[]>;
@@ -199,8 +199,11 @@ export function createRemote({ baseUrl = "", fetch: send = (...args) => fetch(..
         body: { branch: notebook.branch, path },
       }),
 
-    revokeShare: async (notebook, id) => {
-      await call<RevokeShareResponse>(`${routes.notebook(notebook)}/share`, { method: "DELETE", body: { id } });
+    revokeShare: async (notebook, id, { forGood = false } = {}) => {
+      await call<RevokeShareResponse>(`${routes.notebook(notebook)}/share`, {
+        method: "DELETE",
+        body: forGood ? { id, forGood } : { id },
+      });
     },
 
     listNotebooks: async () => (await call<NotebooksResponse>(routes.notebooks)).notebooks,

@@ -286,6 +286,7 @@ export function createNotebookApi({
       if (outcome.status === "no-such-note") throw new ApiFailure(404, "not_found", "The notebook has no such note");
       if (outcome.status === "not-shared") throw invalid("The note isn't shared");
       if (outcome.status === "taken") throw new ApiFailure(403, "forbidden", "That share link belongs to another notebook");
+      if (outcome.status === "revoked") throw new ApiFailure(410, "revoked", "Sharing was stopped for that link");
       const published: ShareResponse = { id: outcome.id, url: shareUrl(appUrl, outcome.id) };
       return reply(published, 201);
     }
@@ -295,7 +296,8 @@ export function createNotebookApi({
       const notebook = await notebookOf(member, owner, repo);
       const id = typeof body.id === "string" ? body.id : "";
       if (!isShareId(id)) throw invalid("Invalid share id");
-      const outcome = await inShareStore(() => revokeShare({ notebook, id, store: shareStore }));
+      const forGood = body.forGood === true;
+      const outcome = await inShareStore(() => revokeShare({ notebook, id, store: shareStore, forGood }));
       if (outcome.status === "taken") throw new ApiFailure(403, "forbidden", "That share link belongs to another notebook");
       const revoked: RevokeShareResponse = { id };
       return reply(revoked);

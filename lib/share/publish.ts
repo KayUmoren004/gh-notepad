@@ -26,11 +26,25 @@ export type PublishOutcome =
   /** The note at head carries no share id, so there is nothing to publish under. */
   | { status: "not-shared" }
   /** Another notebook's copy already lives under that id. */
-  | { status: "taken" };
+  | { status: "taken" }
+  /** The member stopped sharing under that id: it is never published again. */
+  | { status: "revoked" };
 
 export type RevokeOutcome = { status: "revoked" } | { status: "taken" };
 
 const notebookKey = ({ owner, repo }: RepositoryName) => `${owner}/${repo}`.toLowerCase();
+
+/**
+ * Where the store marks a share id the member stopped sharing under: beside
+ * its copy, never inside it (publishing replaces the copy's files), and under
+ * a key no share link can name.
+ */
+const stoppedKey = (id: string) => `${id}.stopped`;
+const STOPPED_FILE = "stopped.json";
+
+async function isStopped(store: ShareStore, id: string): Promise<boolean> {
+  return (await store.get(stoppedKey(id), STOPPED_FILE)) !== null;
+}
 
 async function publishedNote(store: ShareStore, id: string): Promise<PublishedNote | null> {
   const file = await store.get(id, SHARE_NOTE_FILE);
@@ -46,7 +60,10 @@ async function publishedNote(store: ShareStore, id: string): Promise<PublishedNo
  * Publishes the note at `path` as it stands at the notebook's head on GitHub,
  * under the share id its frontmatter carries: the title and rendered body in
  * `note.json`, and a copy of each attachment the body shows. A copy already
- * under that id is replaced, unless it belongs to another notebook.
+ * under that id is replaced, unless it belongs to another notebook. An id
+ * the member stopped sharing under is never published again, even by a
+ * publish that read the note before they stopped: one that loses that race
+ * takes its own copy back down.
  */
 export async function publishShare({
   gitHub,
@@ -67,6 +84,7 @@ export async function publishShare({
   const fields = readNote(text);
   if (!fields.share || !isShareId(fields.share)) return { status: "not-shared" };
   const id = fields.share;
+  if (await isStopped(store, id)) return { status: "revoked" };
 
   const existing = await publishedNote(store, id);
   if (existing && existing.notebook !== notebookKey(notebook)) return { status: "taken" };
@@ -90,21 +108,38 @@ export async function publishShare({
     if (blob) copies.push({ path: attachment, contentType: attachmentContentType(attachment), bytes: new Uint8Array(blob.bytes) });
   }
   await store.put(id, copies);
+  if (await isStopped(store, id)) {
+    await store.delete(id);
+    return { status: "revoked" };
+  }
   return { status: "published", id };
 }
 
-/** Deletes the copy under `id`, if it is this notebook's. A copy already gone counts as revoked. */
+/**
+ * Deletes the copy under `id`, if it is this notebook's. A copy already gone
+ * counts as revoked. `forGood` (the member stopped sharing) also marks the id
+ * so nothing publishes under it again, a publish already in flight included;
+ * without it (a shared note moved to the Trash) restoring the note publishes
+ * the copy again under the same id.
+ */
 export async function revokeShare({
   notebook,
   id,
   store,
+  forGood = false,
 }: {
   notebook: RepositoryName;
   id: string;
   store: ShareStore;
+  forGood?: boolean;
 }): Promise<RevokeOutcome> {
   const existing = await publishedNote(store, id);
   if (existing && existing.notebook !== notebookKey(notebook)) return { status: "taken" };
+  // Marked before the copy goes, so a publish that finishes in between sees the mark and takes its copy down.
+  if (forGood) {
+    const mark = new TextEncoder().encode(JSON.stringify({ notebook: notebookKey(notebook) }));
+    await store.put(stoppedKey(id), [{ path: STOPPED_FILE, contentType: "application/json", bytes: mark }]);
+  }
   await store.delete(id);
   return { status: "revoked" };
 }

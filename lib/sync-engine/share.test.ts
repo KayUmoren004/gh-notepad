@@ -202,6 +202,42 @@ async function publishedFrom(device: Device, title: string): Promise<{ id: strin
   return { id, share };
 }
 
+describe("stopping sharing while a sync republishes", () => {
+  // The republish reads the note (still carrying the share id) and then each attachment it shows; the member stops
+  // sharing while it waits on one of those reads, before or after it has checked whether sharing was stopped.
+  it.each([
+    { waitsOn: "the note", read: 1 },
+    { waitsOn: "an attachment", read: 2 },
+  ])("a republish waiting on $waitsOn when the member stops sharing doesn't put the copy back up", async ({ read }) => {
+    const world = createWorld();
+    const laptop = await world.signIn(member);
+    await laptop.sync();
+    const link = laptop.store.addAttachment(laptop.store.personalNotebook, { type: "image/png", bytes: new Blob([pngBytes], { type: "image/png" }) });
+    const { id, share } = await publishedFrom(laptop, "Secret recipe");
+    laptop.store.editBody(id, `Secret recipe, revised\n\n![Dish](${link})\n`);
+
+    let reads = 0;
+    const reading = world.holdGitHub((request) => request.method === "GET" && request.url.includes("/git/blobs/") && ++reads === read);
+    const syncing = laptop.sync();
+    await reading.reached;
+    const revoked = await world.callApi(`/api/notebooks/${member}/${notebook}/share`, {
+      method: "DELETE",
+      as: laptop,
+      body: { id: share, forGood: true },
+    });
+    expect(revoked.status).toBe(200);
+    laptop.store.setShare(id, null);
+    reading.release();
+    await syncing;
+    await laptop.sync();
+
+    expect(await publishedNote(world, share)).toBeNull();
+    expect(await world.shareStore.get(share, link.slice(1))).toBeNull();
+    expect(readNote(world.github.files(member, notebook)["Secret recipe.md"]).share).toBeNull();
+    expect(laptop.engine.getStatus().state).toBe("idle");
+  });
+});
+
 describe("share links of notes that leave", () => {
   it("takes the link down while the note is in the Trash, and puts it back up when the note is restored", async () => {
     const world = createWorld();

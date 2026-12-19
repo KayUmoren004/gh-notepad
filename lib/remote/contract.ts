@@ -77,9 +77,14 @@ export interface ShareResponse {
   url: string;
 }
 
-/** `DELETE …/share`: removes the published copy under `id`. */
+/**
+ * `DELETE …/share`: removes the published copy under `id`. `forGood` when the
+ * member stops sharing: nothing is published under `id` again (a later
+ * `POST` answers 410 `revoked`).
+ */
 export interface RevokeShareRequest {
   id: string;
+  forGood?: boolean;
 }
 
 export interface RevokeShareResponse {

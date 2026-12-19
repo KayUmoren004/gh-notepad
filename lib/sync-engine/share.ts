@@ -113,7 +113,9 @@ export function createShareLinks(store: DeviceStore, remote: Remote): ShareLinks
           await remote.publishShare(ref, record.path);
           ids.delete(id);
         } catch (error) {
-          failure ??= error;
+          // The member stopped sharing while this sync was on its way: the link stays down, and that is done.
+          if (error instanceof RemoteError && error.code === "revoked") ids.delete(id);
+          else failure ??= error;
         }
       }
       if (failure !== undefined) throw failure;
