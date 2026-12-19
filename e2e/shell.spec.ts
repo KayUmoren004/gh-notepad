@@ -102,8 +102,8 @@ test("on a desktop the sidebar tree sits beside the centred editor, under a top 
   expect(sidebarBox.height).toBe(900);
   await expect(sidebar.getByRole("button", { name: "New note" })).toBeVisible();
   await expect(sidebar.getByRole("button", { name: "Sign out" })).toBeVisible();
-  // The slot a later ticket fills is there, disabled.
-  await expect(sidebar.getByRole("button", { name: "Trash" })).toBeDisabled();
+  // The Trash, at the foot of the sidebar.
+  await expect(sidebar.getByRole("button", { name: "Trash" })).toBeEnabled();
 
   // Folders first, then notes, each in alphabetical order, nested as the paths say.
   expect((await labelsOf(notebooksOf(page))).slice(0, 12)).toEqual([

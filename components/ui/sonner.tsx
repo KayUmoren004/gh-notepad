@@ -3,6 +3,29 @@
 import type { CSSProperties } from "react";
 import { Toaster as Sonner, type ToasterProps } from "sonner";
 
+const FINE_POINTER = "(hover: hover) and (pointer: fine)";
+
+/**
+ * Hover styles apply to fine pointers only, here as everywhere (a tap must
+ * not leave a hover state behind). Sonner injects its stylesheet when it is
+ * imported, with a few `:hover` rules (its close button's) that aren't
+ * gated; this moves them inside the fine-pointer media query.
+ */
+function gateSonnerHoverRules() {
+  if (typeof document === "undefined") return;
+  for (const sheet of document.styleSheets) {
+    if (!sheet.ownerNode?.textContent?.includes("[data-sonner-toaster]")) continue;
+    for (let index = sheet.cssRules.length - 1; index >= 0; index--) {
+      const rule = sheet.cssRules[index];
+      if (!(rule instanceof CSSStyleRule) || !rule.selectorText.includes(":hover")) continue;
+      const text = rule.cssText;
+      sheet.deleteRule(index);
+      sheet.insertRule(`@media ${FINE_POINTER} { ${text} }`, index);
+    }
+  }
+}
+gateSonnerHoverRules();
+
 /**
  * The app's one toaster, mounted in the root layout. Sonner's own motion is
  * kept as it is: toasts rise from the bottom edge and leave by it, their CSS
