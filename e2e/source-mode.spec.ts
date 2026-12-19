@@ -172,6 +172,8 @@ test("a note written in the app opens in rich text mode, and source mode arrives
   const title = `Plain ${testInfo.project.name} ${Date.now()}`;
   await signInAs(members.allowed);
   await page.getByRole("button", { name: "New note" }).click();
+  // The new note's title takes focus once the note has rendered; keystrokes before then go nowhere.
+  await expect(page.getByRole("textbox", { name: "Title" })).toBeFocused();
   await page.keyboard.type(title);
   await page.keyboard.press("Enter");
   await expect(noteText(page)).toBeFocused();
