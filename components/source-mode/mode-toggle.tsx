@@ -1,5 +1,6 @@
 "use client";
 
+import { Code, Type, type LucideIcon } from "lucide-react";
 import { useSyncExternalStore } from "react";
 import type { EditingMode } from "@/lib/source-mode";
 import { cn } from "@/lib/utils";
@@ -10,9 +11,9 @@ export interface ModeToggleProps {
   className?: string;
 }
 
-const OPTIONS: { mode: EditingMode; label: string }[] = [
-  { mode: "rich-text", label: "Rich text" },
-  { mode: "source", label: "Source" },
+const OPTIONS: { mode: EditingMode; label: string; icon: LucideIcon }[] = [
+  { mode: "rich-text", label: "Rich text", icon: Type },
+  { mode: "source", label: "Source", icon: Code },
 ];
 
 const isApple = () =>
@@ -33,7 +34,9 @@ function useShortcutLabel(): string {
  * The switch between rich text mode and source mode: two options, the chosen
  * one lit. It never takes focus from the editor, so the cursor can be carried
  * to the same place in the other mode, and it changes instantly: a switch is
- * a keyboard action, not an occasion.
+ * a keyboard action, not an occasion. Below the desktop layout the options
+ * are icons (their labels kept for assistive tech), so a phone's top bar has
+ * room for every action.
  */
 export function ModeToggle({ mode, onChange, className }: ModeToggleProps) {
   const shortcut = useShortcutLabel();
@@ -52,9 +55,10 @@ export function ModeToggle({ mode, onChange, className }: ModeToggleProps) {
           onPointerDown={(event) => event.preventDefault()}
           onMouseDown={(event) => event.preventDefault()}
           onClick={() => onChange(option.mode)}
-          className="pressable h-full rounded-[min(var(--radius-md),12px)] px-2.5 text-xs font-medium whitespace-nowrap text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 aria-pressed:bg-background aria-pressed:text-foreground aria-pressed:shadow-xs"
+          className="pressable inline-flex h-full items-center rounded-[min(var(--radius-md),12px)] px-2.5 text-xs font-medium whitespace-nowrap text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 aria-pressed:bg-background aria-pressed:text-foreground aria-pressed:shadow-xs"
         >
-          {option.label}
+          <option.icon aria-hidden className="size-4 md:hidden" />
+          <span className="max-md:sr-only">{option.label}</span>
         </button>
       ))}
     </div>

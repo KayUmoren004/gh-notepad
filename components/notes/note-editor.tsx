@@ -141,7 +141,7 @@ export function NoteEditor({
       >
         <SyncIndicator note={note} className="px-2" />
         {/* The note's actions: the mode toggle now, history, share and more as their tickets land. */}
-        <div data-slot="note-actions" className="flex items-center gap-0.5">
+        <div data-slot="note-actions" className="flex shrink-0 items-center gap-0.5">
           <ModeToggle mode={mode} onChange={switchMode} />
           <HistoryButton open={history.open} onToggle={() => history.toggle()} />
           <ShareButton noteId={noteId} />
