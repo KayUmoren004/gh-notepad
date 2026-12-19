@@ -274,10 +274,10 @@ function Option({
       {item.kind === "note" ? (
         <div className="min-w-0 flex-1">
           <div className="flex items-baseline gap-2">
-            <span className="min-w-0 flex-1 truncate text-base md:text-sm">{marked(item.segments)}</span>
+            <span className="min-w-0 flex-1 truncate text-base md:text-sm">{withMarks(item.segments)}</span>
             <span className="max-w-[45%] shrink-0 truncate text-xs text-muted-foreground/80">{shortPath(item.path).join(" / ")}</span>
           </div>
-          {item.snippet && <div className="truncate text-sm text-muted-foreground">{marked(item.snippet)}</div>}
+          {item.snippet && <div className="truncate text-sm text-muted-foreground">{withMarks(item.snippet)}</div>}
         </div>
       ) : (
         <span className="min-w-0 flex-1 truncate text-base md:text-sm">{item.label}</span>
@@ -286,7 +286,8 @@ function Option({
   );
 }
 
-function marked(segments: Segment[]): ReactNode {
+/** The segments as text, with the matched ones in `<mark>`. */
+function withMarks(segments: Segment[]): ReactNode {
   return segments.map((segment, index) =>
     segment.marked ? <mark key={index}>{segment.text}</mark> : <Fragment key={index}>{segment.text}</Fragment>,
   );

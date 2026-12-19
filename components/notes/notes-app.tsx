@@ -7,20 +7,22 @@ import { modifierLabel } from "@/components/shell/media";
 import { CommandPalette, usePaletteAction } from "@/components/palette";
 import { TrashView } from "@/components/trash";
 import { Button } from "@/components/ui/button";
+import type { Member } from "@/lib/auth";
 import { FIXTURE_ACCOUNTS, type UiStateName } from "@/lib/dev-fixtures/states";
 import { cn } from "@/lib/utils";
 import { DevDataToggle } from "./dev-data-toggle";
 import { NoteEditor } from "./note-editor";
 import { NotepadProvider, useNote, useNotepad, useSyncStatus } from "./notepad-provider";
 
-export interface ShellMember {
-  id: number;
-  login: string;
-  avatarUrl: string;
-}
+/** The signed-in member as the shell shows them. */
+export type ShellMember = Pick<Member, "id" | "login" | "avatarUrl">;
 
-/** Stands for the Trash view where the note screen remembers what it shows; no note id looks like it. */
-const TRASH = "\u0000trash";
+/** What the note screen shows: a note, or the Trash. */
+type Screen = { kind: "note"; id: string } | { kind: "trash" };
+
+function sameScreen(a: Screen, b: Screen | null): boolean {
+  return a.kind === b?.kind && (a.kind === "trash" || (b.kind === "note" && a.id === b.id));
+}
 
 /**
  * The notes screen: the sidebar's notebook tree and the note the URL names.
@@ -108,10 +110,10 @@ function Shell({ member }: { member: ShellMember }) {
   const openFromPalette = useCallback((id: string) => show(id, { instant: true }), [show]);
   usePaletteAction({ id: "go-to-trash", label: "Go to Trash", keywords: "deleted restore bin", icon: Trash2, run: () => openTrash({ instant: true }) });
 
-  // What was last on the note screen (a note's id, or "trash") stays there while a phone's note screen slides out.
-  const current = route.trash ? TRASH : route.noteId;
+  // What was last on the note screen (a note, or the Trash) stays there while a phone's note screen slides out.
+  const current: Screen | null = route.trash ? { kind: "trash" } : route.noteId !== null ? { kind: "note", id: route.noteId } : null;
   const [lastScreen, setLastScreen] = useState(current);
-  if (current !== null && current !== lastScreen) setLastScreen(current);
+  if (current !== null && !sameScreen(current, lastScreen)) setLastScreen(current);
   const closing = !screenOpen && !desktop && animate && screenPhase !== "closed";
   const viewed = current ?? (closing ? lastScreen : null);
 
@@ -147,11 +149,11 @@ function Shell({ member }: { member: ShellMember }) {
       </div>
 
       <NoteScreen open={screenOpen} animate={!desktop && animate} onBack={back} onPhaseChange={setScreenPhase}>
-        {viewed === TRASH ? (
+        {viewed?.kind === "trash" ? (
           <TrashView onBack={back} />
-        ) : viewed !== null ? (
+        ) : viewed ? (
           // Keyed by note: the editor's per-note state (mode, title draft) starts afresh with each note.
-          <NoteView key={viewed} id={viewed} focusTitle={viewed === createdId} onBack={back} />
+          <NoteView key={viewed.id} id={viewed.id} focusTitle={viewed.id === createdId} onBack={back} />
         ) : (
           <NothingOpen />
         )}
