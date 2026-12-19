@@ -420,7 +420,7 @@ function VersionView({
           >
             Restore this version
           </AlertDialogTrigger>
-          <AlertDialogContent className="duration-200 ease-out motion-reduce:data-open:zoom-in-100 motion-reduce:data-closed:zoom-out-100">
+          <AlertDialogContent>
             <AlertDialogHeader>
               <AlertDialogTitle>Restore this version?</AlertDialogTitle>
               <AlertDialogDescription>

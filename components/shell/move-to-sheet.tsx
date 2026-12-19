@@ -4,6 +4,7 @@ import { Dialog as DialogPrimitive } from "@base-ui/react/dialog";
 import { Folder, Notebook } from "lucide-react";
 import { useState } from "react";
 import { useNotebookTrees, useNotepad } from "@/components/notes/notepad-provider";
+import { trackInputModality } from "@/components/ui/input-modality";
 import { folderName } from "@/lib/notebook-format";
 import { moveDestinations, type DragSource } from "@/lib/notebook-tree";
 import { cn } from "@/lib/utils";
@@ -11,6 +12,9 @@ import { cn } from "@/lib/utils";
 /** Folders keep indenting this deep, then stop. */
 const MAX_INDENT_DEPTH = 6;
 const INDENT_PX = 14;
+
+// Opened from the keyboard (the row menu's "Move to…"), the sheet appears at once.
+trackInputModality();
 
 export interface MoveToSheetProps {
   /** What to move; `null` keeps the sheet closed. */
@@ -53,7 +57,7 @@ export function MoveToSheet({ source, onClose, onMoved }: MoveToSheetProps) {
       }}
     >
       <DialogPrimitive.Portal>
-        <DialogPrimitive.Backdrop className="fixed inset-0 isolate z-50 bg-black/10 transition-opacity duration-(--duration-base) ease-out supports-backdrop-filter:backdrop-blur-xs data-[ending-style]:opacity-0 data-[starting-style]:opacity-0" />
+        <DialogPrimitive.Backdrop className="fixed inset-0 isolate z-50 bg-black/10 transition-opacity duration-(--duration-base) ease-out supports-backdrop-filter:backdrop-blur-xs data-[ending-style]:opacity-0 data-[starting-style]:opacity-0 in-data-[input=keyboard]:transition-none!" />
         <DialogPrimitive.Popup
           aria-label={`Move ${what} to`}
           className={cn(
@@ -66,7 +70,7 @@ export function MoveToSheet({ source, onClose, onMoved }: MoveToSheetProps) {
             "md:top-1/2 md:left-1/2 md:max-h-[min(32rem,calc(100dvh-4rem))] md:w-full md:max-w-sm md:-translate-x-1/2 md:-translate-y-1/2 md:rounded-xl",
             "md:transition-[scale,opacity] md:duration-(--duration-base) md:ease-out",
             "md:data-[starting-style]:scale-(--enter-scale) md:data-[ending-style]:scale-(--enter-scale)",
-            "data-[starting-style]:opacity-0 data-[ending-style]:opacity-0",
+            "data-[starting-style]:opacity-0 data-[ending-style]:opacity-0 in-data-[input=keyboard]:transition-none!",
           )}
         >
           <div className="shrink-0 px-4 pt-3 pb-2 md:px-3">

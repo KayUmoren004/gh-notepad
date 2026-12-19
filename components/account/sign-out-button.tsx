@@ -82,7 +82,6 @@ export function SignOutButton({ account }: { account: Account }) {
         <AlertDialogContent
           // Enter takes the default choice: focus starts on "Keep", the safe one.
           initialFocus={() => document.getElementById(keepId)}
-          className="duration-200 ease-out motion-reduce:data-open:zoom-in-100 motion-reduce:data-closed:zoom-out-100"
         >
           {step.kind === "choose" ? (
             <>
