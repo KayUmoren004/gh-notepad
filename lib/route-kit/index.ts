@@ -60,7 +60,7 @@ export function pathSegments(request: NextRequest, prefix: RegExp): string[] {
 
 /** What a route gets besides the request. */
 export interface RouteContext {
-  /** The member's session with a GitHub token that works now, or a 401 `signed_out` when there is none. */
+  /** The member's session with a GitHub token that works now, or a 401 `signed_out` when there is none (or it just ended). */
   session: () => Promise<Session>;
 }
 
@@ -84,7 +84,7 @@ export function routeHandler(
       session: async () => {
         current ??= activeSession(request.cookies);
         const active = await current;
-        if (!active) throw new ApiFailure(401, "signed_out", signedOutMessage);
+        if (!active?.session) throw new ApiFailure(401, "signed_out", signedOutMessage);
         return active.session;
       },
     };
@@ -103,7 +103,8 @@ export function routeHandler(
       else throw error;
     }
 
-    // A refreshed token's cookie goes out with every answer, failures too: the old refresh token is spent.
+    // A renewed session's cookie goes out with every answer, failures too: the old refresh token is spent. So does
+    // the cookie that ends a session whose member lost access.
     const renewed = current && (await current.catch(() => null))?.cookie;
     if (!renewed) return response;
     const answer = response instanceof NextResponse ? response : new NextResponse(response.body, response);

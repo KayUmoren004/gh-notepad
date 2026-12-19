@@ -16,6 +16,15 @@ export const members = {
   stranger: "octo-stranger",
 } as const;
 
+/**
+ * Strangers (not on the allow list) the owner invites, one per test and Playwright project: `pending` to a
+ * notebook, `notANotebook` to some other repository.
+ */
+export const invitees: Record<"pending" | "notANotebook", Record<string, string>> = {
+  pending: { desktop: "octo-invitee-desktop", phone: "octo-invitee-phone" },
+  notANotebook: { desktop: "octo-coder-desktop", phone: "octo-coder-phone" },
+};
+
 /** Allowed members whose personal notebooks are seeded with v1 data, one per Playwright project. */
 export const v1Members: Record<string, string> = {
   desktop: "octo-v1-desktop",
@@ -104,6 +113,12 @@ export const titleMembers: Record<string, string> = {
   phone: "octo-title-phone",
 };
 
+/** Allowed members whose session the sign-in-again spec takes away, one per Playwright project. */
+export const signInAgainMembers: Record<string, string> = {
+  desktop: "octo-again-desktop",
+  phone: "octo-again-phone",
+};
+
 /** Allowed members whose personal notebooks the motion spec opens menus, dialogs and panels in, one per Playwright project. */
 export const motionMembers: Record<string, string> = {
   desktop: "octo-motion-desktop",
@@ -141,6 +156,7 @@ export const appEnv = {
     ...Object.values(trashMembers).flatMap(({ undo, view, swipe }) => [undo, view, swipe]),
     ...Object.values(notebookMembers).flatMap((perProject) => Object.values(perProject)),
     ...Object.values(motionMembers),
+    ...Object.values(signInAgainMembers),
   ].join(","),
   GITHUB_API_BASE_URL: fakeGitHubUrl,
   GITHUB_OAUTH_BASE_URL: fakeGitHubUrl,

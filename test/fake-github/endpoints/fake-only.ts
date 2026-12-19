@@ -6,6 +6,7 @@ import {
   commitFiles,
   findRepo,
   findUser,
+  invitationsTo,
   inviteCollaborator,
   readFileBytes,
   readFiles,
@@ -84,6 +85,7 @@ export const fakeOnlyRoutes: FakeRoute[] = [
         owner: body.owner,
         name: body.name,
         private: body.private !== false,
+        description: typeof body.description === "string" ? body.description : null,
         files: files as Record<string, string> | undefined,
         topics,
         collaborators,
@@ -122,6 +124,14 @@ export const fakeOnlyRoutes: FakeRoute[] = [
       const bytes = repo && readFileBytes(repo, params["*"]);
       if (!bytes) return apiError(404, "Not Found");
       return new Response(new Uint8Array(bytes), { headers: { "content-type": "application/octet-stream" } });
+    },
+  },
+  {
+    method: "GET",
+    path: "/_fake/repos/:owner/:repo/invitations",
+    handle: ({ params, state }) => {
+      const repo = findRepo(state, params.owner, params.repo);
+      return repo ? json(invitationsTo(state, repo).map(({ invitee }) => invitee.login)) : apiError(404, "Not Found");
     },
   },
   {

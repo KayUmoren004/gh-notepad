@@ -32,6 +32,8 @@ export interface FakeGitHubControl {
   invite: (owner: string, name: string, invitee: string) => Promise<{ id: number | null }>;
   /** Logins with collaborator access to `owner/name`, the owner aside. */
   collaborators: (owner: string, name: string) => Promise<string[]>;
+  /** Logins with an open invitation to `owner/name`, not yet accepted or cancelled. */
+  invitations: (owner: string, name: string) => Promise<string[]>;
 }
 
 export function connectFakeGitHub(baseUrl: string): FakeGitHubControl {
@@ -59,5 +61,6 @@ export function connectFakeGitHub(baseUrl: string): FakeGitHubControl {
     },
     invite: (owner, name, invitee) => call(`${repoPath(owner, name)}/invitations`, { method: "POST", body: { invitee } }),
     collaborators: (owner, name) => call(`${repoPath(owner, name)}/collaborators`),
+    invitations: (owner, name) => call(`${repoPath(owner, name)}/invitations`),
   };
 }
