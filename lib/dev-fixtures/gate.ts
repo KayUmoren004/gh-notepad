@@ -11,8 +11,8 @@ export const UI_STATE_COOKIE = "dev-ui-state";
  * same gate as the `/dev` pages. Anywhere else the data toggle and its fixtures
  * can't be reached, whatever cookie a browser sends.
  */
-export function devToolsEnabled(): boolean {
-  return process.env.NODE_ENV === "development" || process.env.ENABLE_DEV_ROUTES === "1";
+export function devToolsEnabled(env: Record<string, string | undefined> = process.env): boolean {
+  return env.NODE_ENV === "development" || env.ENABLE_DEV_ROUTES === "1";
 }
 
 /**
