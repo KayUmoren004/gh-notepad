@@ -37,7 +37,7 @@ Drive the parts a person does on github.com with the fake's methods, and observe
 
 Notebooks and Git data:
 
-- `addRepo({ owner, name, private?, files?, topics?, collaborators? })` seeds a repository (private by default) with an initial commit holding `files`, or empty without them; its `collaborators` have already accepted.
+- `addRepo({ owner, name, private?, description?, files?, topics?, collaborators? })` seeds a repository (private by default) with an initial commit holding `files`, or empty without them; its `collaborators` have already accepted.
 - `commitFiles(owner, name, { message, files, date? })` plays an edit made outside the app (on github.com, another editor): one commit on the default branch, where a `null` content deletes the path; `date` (ISO 8601) backdates it, to seed a note's history across editing sessions.
 - `files(owner, name)` reads every file on the default branch as text, and `fileBytes(owner, name, path)` one file as bytes (an attachment); `commits(owner, name)` lists its history, newest first, with the paths each commit `added`, `modified` or `removed`; `repo(owner, name)` returns the repository record.
 - `invite(owner, name, invitee)` plays the owner inviting someone to collaborate; `collaborators(owner, name)` and `invitations(owner, name)` show who has access and who is still invited.
@@ -87,19 +87,20 @@ To develop against the fake instead of a real OAuth App, run `npm run fake-githu
 | `PUT /repos/:owner/:repo/collaborators/:username` | Owner only (403 otherwise): 201 with a new invitation (or the open one again), 204 if they already collaborate, 404 for an unknown login, 422 for the owner. |
 | `DELETE /repos/:owner/:repo/collaborators/:username` | The owner removes anyone; a collaborator only themselves (leaving); 403 otherwise. |
 | `GET /repos/:owner/:repo/invitations`, `DELETE …/:id` | Owner only: the open invitations, and cancelling one. |
-| `GET /user/repository_invitations` | The token's user's open invitations, `expired` after 7 days. As on GitHub, the nested `repository` is the minimal one, without `topics`. |
+| `GET /user/repository_invitations` | The token's user's open invitations, `expired` after 7 days. As on GitHub, the nested `repository` is the minimal one: its `description`, but no `topics` (GitHub's `minimal-repository` schema requires `description` and leaves `topics` optional, and its example invitation has none). |
 | `PATCH`, `DELETE /user/repository_invitations/:id` | Accepts (the invitee becomes a collaborator) or declines; 404 for someone else's invitation and, an assumption GitHub doesn't document, for accepting an expired one. |
 | lists | Paged like GitHub: `per_page` (default 30, at most 100) and `page`, with a `Link` header (`prev`, `next`, `last`, `first`). |
 | anything else | 404 with GitHub's `{ message: "Not Found" }` body. |
 | `GET /_fake/health` | Readiness probe for Playwright. |
 | `POST /_fake/users` | Seeds a user: `{ login, name? }`. |
 | `GET /_fake/users/:login/tokens` | Access tokens issued to `login`. |
-| `POST /_fake/repos` | Seeds a repository: `{ owner, name, private?, files?, topics?, collaborators? }` (idempotent). |
+| `POST /_fake/repos` | Seeds a repository: `{ owner, name, private?, description?, files?, topics?, collaborators? }` (idempotent). |
 | `POST /_fake/repos/:owner/:repo/commits` | An outside edit: `{ message, files, date? }`, `null` deleting a path; `date` (ISO 8601) backdates the commit, for history made in the past. |
 | `GET /_fake/repos/:owner/:repo/files` | Every file on the default branch, as text, by path. |
 | `GET /_fake/repos/:owner/:repo/file/*` | One file on the default branch as bytes (`application/octet-stream`), for attachments; 404 if there is none. |
 | `POST /_fake/repos/:owner/:repo/invitations` | The owner invites `{ invitee }`: `{ id }` of the open invitation, or `{ id: null }` once they collaborate. |
 | `GET /_fake/repos/:owner/:repo/collaborators` | Collaborators' logins, the owner aside. |
+| `GET /_fake/repos/:owner/:repo/invitations` | Logins with an open invitation. |
 | `GET /_fake/avatars/:login` | The SVG that `avatar_url` points at, so runs never reach the internet. |
 
 ## Adding an endpoint

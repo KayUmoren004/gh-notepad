@@ -1,4 +1,4 @@
-import { GitHubError, type SharedNotebooksGitHub } from "@/lib/github-gateway";
+import type { SharedNotebooksGitHub } from "@/lib/github-gateway";
 
 /**
  * Who may sign in (ADR 0004): the owner and the logins in the allow list.
@@ -21,28 +21,22 @@ function normalize(login: string): string {
 
 /**
  * The access gate's second check, for someone who isn't on the list: they may
- * sign in if they can open a notebook the owner owns. Invitations from anyone
- * else never count.
+ * sign in if they have a pending invitation to one of the owner's notebooks,
+ * or have accepted one. Invitations from anyone else never count, and nothing
+ * is accepted here: the member accepts in the app.
  *
- * Pending invitations from the owner are accepted first, so the member lands
- * in the notebook. Until an invitation is accepted GitHub shows the invitee
- * only who owns the repository, not its topics, so whether it is a notebook is
- * checked afterwards, against the notebooks the member can now open.
+ * Until an invitation is accepted GitHub shows the invitee the repository's
+ * owner and description, not its topics, so a pending invitation counts when
+ * its repository carries the description the app gives every notebook it
+ * creates (ADR 0004). An accepted one counts when the member can open a
+ * notebook (topic-tagged) the owner owns.
  */
 export async function admittedByInvitation(github: SharedNotebooksGitHub, owner: string): Promise<boolean> {
   const isOwner = (login: string) => normalize(login) === normalize(owner);
   const invitations = await github.listMyInvitations();
-
-  for (const invitation of invitations) {
-    if (invitation.expired || !isOwner(invitation.notebook.owner)) continue;
-    try {
-      await github.acceptInvitation(invitation.id);
-    } catch (error) {
-      // Cancelled or expired since it was listed: it simply doesn't count.
-      if (!(error instanceof GitHubError) || ![403, 404, 409].includes(error.status)) throw error;
-    }
+  if (invitations.some((invitation) => !invitation.expired && invitation.markedAsNotebook && isOwner(invitation.notebook.owner))) {
+    return true;
   }
-
   const notebooks = await github.listNotebooks();
   return notebooks.some((notebook) => notebook.role === "collaborator" && isOwner(notebook.owner));
 }

@@ -12,6 +12,13 @@ import { PERSONAL_NOTEBOOK } from "./notebooks";
 /** The topic that marks a repository as a notebook. GitHub saves topics lowercase. */
 export const NOTEBOOK_TOPIC = "gh-notepad-notebook";
 
+/**
+ * The description every shared notebook gets when the app creates it. GitHub
+ * shows an invitee a repository's description, but not its topics, until they
+ * accept (the repository in an invitation is a `minimal-repository`, where
+ * `description` is required and `topics` optional and left out), so this is
+ * the only sign of a notebook an invitation carries.
+ */
 const SHARED_NOTEBOOK_DESCRIPTION = "A shared notebook, kept by gh-notepad";
 
 /** Pages of 100 (GitHub's maximum), and a bound so a misbehaving `Link` header can't loop forever. */
@@ -49,6 +56,12 @@ export interface NotebookInvitation {
   createdAt: string;
   /** GitHub expires pending invitations after 7 days; an expired one can't be accepted. */
   expired: boolean;
+  /**
+   * Whether the repository carries the description the app gives every shared
+   * notebook it creates: the only sign of a notebook GitHub shows an invitee
+   * before they accept. The topic decides once they have (`listNotebooks`).
+   */
+  markedAsNotebook: boolean;
 }
 
 export type CreateNotebookOutcome = { status: "created"; notebook: Notebook } | { status: "name-taken" };
@@ -111,7 +124,15 @@ function invitationFrom(value: unknown): NotebookInvitation {
   if (typeof body.id !== "number" || !owner || !repo || !invitee || !inviter || !createdAt) {
     throw new GitHubError("Unexpected repository invitation", 502);
   }
-  return { id: body.id, notebook: { owner, repo }, invitee, inviter, createdAt, expired: body.expired === true };
+  return {
+    id: body.id,
+    notebook: { owner, repo },
+    invitee,
+    inviter,
+    createdAt,
+    expired: body.expired === true,
+    markedAsNotebook: repository.description === SHARED_NOTEBOOK_DESCRIPTION,
+  };
 }
 
 export function sharedNotebooksGitHub(api: ApiCall, login: string): SharedNotebooksGitHub {

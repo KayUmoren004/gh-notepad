@@ -105,6 +105,22 @@ describe("inviting collaborators", () => {
     expect(await friend.listNotebooks()).toEqual([{ ...notebook, branch: "main", kind: "shared", role: "collaborator" }]);
   });
 
+  it("marks an invitation to a notebook the app created as one, which an invitee can tell before accepting; not one to another repository", async () => {
+    const { github, as } = setUp();
+    const owner = as("octo-owner");
+    await owner.createSharedNotebook("book-club");
+    github.addRepo({ owner: "octo-owner", name: "some-code", description: "Code", topics: ["gh-notepad-notebook"] });
+    github.invite("octo-owner", "book-club", "octo-friend");
+    github.invite("octo-owner", "some-code", "octo-friend");
+
+    const invitations = await as("octo-friend").listMyInvitations();
+
+    expect(invitations.map(({ notebook, markedAsNotebook }) => [notebook.repo, markedAsNotebook])).toEqual([
+      ["book-club", true],
+      ["some-code", false],
+    ]);
+  });
+
   it("tells an existing collaborator and an unknown username apart from a new invitation", async () => {
     const { as, notebook } = withNotebook(["octo-friend"]);
     const owner = as("octo-owner");

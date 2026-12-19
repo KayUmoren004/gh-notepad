@@ -6,7 +6,12 @@ import { createFakeGitHub } from "@/test/fake-github";
 import { sharedNotebooksApiFromEnv } from ".";
 
 const appUrl = "https://notes.example";
-const notebook = { topics: ["gh-notepad-notebook"], files: { "README.md": "# notebook\n" } };
+/** A shared notebook as the app creates it: tagged with the topic, with the app's description. */
+const notebook = {
+  description: "A shared notebook, kept by gh-notepad",
+  topics: ["gh-notepad-notebook"],
+  files: { "README.md": "# notebook\n" },
+};
 
 /** The app's routes in one process, against the fake GitHub, with members signing in for real. */
 function createWorld() {
@@ -157,6 +162,29 @@ describe("shared-notebook routes", () => {
 
     expect(response.status).toBe(400);
     expect(requests).toEqual([]);
+  });
+
+  it("offer the member only invitations to notebooks, and refuse to accept one to any other repository", async () => {
+    const world = createWorld();
+    world.github.addRepo({ owner: "octo-owner", name: "book-club", ...notebook });
+    world.github.addRepo({ owner: "octo-owner", name: "some-code", description: "Code", files: { "main.ts": "" } });
+    const toNotebook = world.github.invite("octo-owner", "book-club", "octo-friend");
+    const toCode = world.github.invite("octo-owner", "some-code", "octo-friend");
+    const friend = await world.signIn("octo-friend");
+
+    const listed = await world.call("/api/invitations", { as: friend });
+    expect(await listed.json()).toMatchObject({ invitations: [{ id: toNotebook.id, notebook: { repo: "book-club" } }] });
+
+    let refused = new Response();
+    const requests = await world.gitHubRequestsDuring(
+      async () => (refused = await world.call(`/api/invitations/${toCode.id}/accept`, { method: "POST", as: friend })),
+    );
+
+    expect(refused.status).toBe(404);
+    expect(await refused.json()).toMatchObject({ error: "not_found" });
+    expect(requests.filter(({ method }) => method === "PATCH")).toEqual([]);
+    expect(world.github.invitations("octo-owner", "some-code")).toHaveLength(1);
+    expect(world.github.collaborators("octo-owner", "some-code")).toEqual([]);
   });
 
   it("invite a collaborator, who accepts in the app, shows up as a collaborator and can be removed", async () => {

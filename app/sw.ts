@@ -22,14 +22,17 @@ const APP_SHELL = "/notes";
 /** Precached; answers any page navigation the network and the shell can't. */
 const OFFLINE_PAGE = "/~offline";
 const SIGN_OUT = "/api/auth/logout";
-/** Signed-in documents only, so it is cleared whenever the member is signed out. */
+/**
+ * The notes screen's documents only (signed in, or asking the member to sign in again with their notes still
+ * open), so it is cleared whenever the server sends `/notes` away: once the member signs out.
+ */
 const SHELL_CACHE = "app-shell";
 
 const isAppShell = (url: URL) => url.pathname === APP_SHELL || url.pathname.startsWith(`${APP_SHELL}/`);
 const isApi = (url: URL) => url.pathname === "/api" || url.pathname.startsWith("/api/");
 /** A soft navigation's React Server Components payload, not a document. */
 const isRscRequest = (request: Request) => request.headers.has("RSC");
-/** The server redirects app pages to the landing page when no one is signed in. */
+/** The server redirects app pages to the landing page when no one is signed in or remembered on this browser. */
 const isRedirect = (response: Response) =>
   response.type === "opaqueredirect" || response.redirected || (response.status >= 300 && response.status < 400);
 
