@@ -166,6 +166,8 @@
 @theme inline {
   --font-sans: var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif;
   --font-mono: var(--font-geist-mono), ui-monospace, monospace;
+  /* Code set beside UI text (the History panel's line diff): a step between `text-xs` and `text-sm`. */
+  --text-code: 0.8125rem;
 
   --color-background: var(--background);
   --color-foreground: var(--foreground);

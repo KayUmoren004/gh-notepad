@@ -21,6 +21,7 @@ export { NewFolderAction, NewFolderDialog, type FolderPlace, type NewFolderDialo
 export { DESKTOP, useMediaQuery } from "./media";
 export { MoveToSheet, type MoveToSheetProps } from "./move-to-sheet";
 export { noteIdOfPath, pathOfNote, TRASH_PATH, useNoteRoute, type NoteRoute } from "./note-route";
+export { durationMs, usePresence, type DurationToken } from "./presence";
 export { NoteScreen, type NoteScreenProps, type ScreenPhase } from "./note-screen";
 export { useShortcuts } from "./shortcuts";
 export { Sidebar, type SidebarProps } from "./sidebar";

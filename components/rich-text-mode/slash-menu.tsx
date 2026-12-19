@@ -187,7 +187,7 @@ export function SlashMenu({ store }: { store: SlashMenuStore }) {
       className={cn(
         "max-h-80 w-64 max-w-[calc(100vw-2rem)] overflow-y-auto overscroll-contain rounded-lg bg-popover p-1 text-popover-foreground shadow-lg ring-1 ring-foreground/10",
         "data-[side=bottom]:origin-top-left data-[side=top]:origin-bottom-left",
-        "data-[animate=true]:animate-in data-[animate=true]:fade-in-0 data-[animate=true]:duration-150 data-[animate=true]:ease-out",
+        "data-[animate=true]:animate-in data-[animate=true]:fade-in-0 data-[animate=true]:duration-(--duration-fast) data-[animate=true]:ease-out",
         "motion-safe:data-[animate=true]:zoom-in-95 motion-safe:data-[animate=true]:data-[side=bottom]:slide-in-from-top-1 motion-safe:data-[animate=true]:data-[side=top]:slide-in-from-bottom-1",
       )}
     >
