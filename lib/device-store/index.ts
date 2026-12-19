@@ -18,6 +18,8 @@
  *   offered to sync until a push commits them. One the notebook refused is
  *   listed in `failedAttachments` and kept out of pushes until
  *   `removeAttachment` takes it, and its images, out of the notes.
+ * - Conflict notices (`sync.conflicts`) are kept here until the member
+ *   dismisses them, so they outlast a reload.
  * - `versions` caches what the History panel fetches (a note's version list,
  *   the text of versions looked at), for good: commits never change.
  * - Device data is scoped per account: the database by GitHub id, and anything
