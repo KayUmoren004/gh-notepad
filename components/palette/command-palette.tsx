@@ -3,7 +3,7 @@
 import { Dialog } from "@base-ui/react/dialog";
 import { FileText, Search, SquarePen, X, type LucideIcon } from "lucide-react";
 import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import { useNotepad } from "@/components/notes/notepad-provider";
+import { useDeviceState, useNotepad } from "@/components/notes/notepad-provider";
 import { newNoteShortcutLabel } from "@/components/shell/media";
 import { Button } from "@/components/ui/button";
 import { recentNotes } from "@/lib/notebook-tree";
@@ -80,8 +80,7 @@ function Palette({
   onOpenNote,
   onNewNote,
 }: Omit<CommandPaletteProps, "open"> & { index: NoteIndex; input: React.RefObject<HTMLInputElement | null> }) {
-  const { store } = useNotepad();
-  const { notes } = useSyncExternalStore(store.subscribe, store.getState, store.getState);
+  const { notes } = useDeviceState();
   const registered = useSyncExternalStore(subscribePaletteActions, getPaletteActions, getPaletteActions);
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
@@ -277,10 +276,10 @@ function Option({
       {item.kind === "note" ? (
         <div className="min-w-0 flex-1">
           <div className="flex items-baseline gap-2">
-            <span className="min-w-0 flex-1 truncate text-base md:text-sm">{marked(item.segments)}</span>
+            <span className="min-w-0 flex-1 truncate text-base md:text-sm">{withMarks(item.segments)}</span>
             <span className="max-w-[45%] shrink-0 truncate text-xs text-muted-foreground/80">{shortPath(item.path).join(" / ")}</span>
           </div>
-          {item.snippet && <div className="truncate text-sm text-muted-foreground">{marked(item.snippet)}</div>}
+          {item.snippet && <div className="truncate text-sm text-muted-foreground">{withMarks(item.snippet)}</div>}
         </div>
       ) : (
         <>
@@ -296,7 +295,8 @@ function Option({
   );
 }
 
-function marked(segments: Segment[]): ReactNode {
+/** The segments as text, with the matched ones in `<mark>`. */
+function withMarks(segments: Segment[]): ReactNode {
   return segments.map((segment, index) =>
     segment.marked ? <mark key={index}>{segment.text}</mark> : <Fragment key={index}>{segment.text}</Fragment>,
   );

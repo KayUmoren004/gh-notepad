@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { joinLineEnding, splitLineEnding } from "./line-endings";
+import { joinLineEnding, splitLineEnding } from ".";
 
 describe("line endings in source mode", () => {
   test("a file written with CRLF throughout is edited as LF and saved as CRLF again", () => {

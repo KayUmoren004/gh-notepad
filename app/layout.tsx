@@ -4,6 +4,7 @@ import { GeistSans } from "geist/font/sans";
 import { AppServiceWorker } from "@/components/app-service-worker";
 import { Toaster } from "@/components/ui/sonner";
 import { cn } from "@/lib/utils";
+import { themeColors } from "./theme-colors";
 import "./globals.css";
 
 const description =
@@ -42,8 +43,8 @@ export const viewport: Viewport = {
   viewportFit: "cover",
   // The software keyboard shrinks the layout viewport (and `100dvh`) on Android as on iOS.
   interactiveWidget: "resizes-content",
-  // Matches `--background` in globals.css, the color at the top of every screen.
-  themeColor: "#191817",
+  // `--background`, the color at the top of every screen.
+  themeColor: themeColors.background,
   colorScheme: "dark",
 };
 

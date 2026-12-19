@@ -11,8 +11,11 @@
  *   (`folders.ts`). Folder names follow the rules of titles.
  * - The Trash is `.trash/`, mirroring original paths (`trash.ts`): a trashed
  *   note records when in `trashed`, a trashed folder in its `.gitkeep`.
- * - A notebook is a repository (`repository.ts`): GitHub's rules for account
- *   and repository names, and the personal notebook's name, `my-notes`.
+ * - A notebook is a repository (`repository.ts`): where it lives
+ *   (`NotebookRef`), its id on the device (`owner/repo`, lowercased), GitHub's
+ *   rules for account and repository names and logins, and the personal
+ *   notebook's name, `my-notes`. A shared notebook's name as the member types
+ *   it becomes its repository name, or says why it can't (`notebook-name.ts`).
  */
 export {
   FOLDER_KEEP,
@@ -26,6 +29,7 @@ export {
   sanitizeFolderName,
   uniqueFolderName,
 } from "./folders";
+export { checkNotebookName, notebookSlug, usernameToInvite, type NotebookNameCheck } from "./notebook-name";
 export { readNote, writeNote, type NoteChanges, type NoteFields } from "./note-file";
 export {
   fallbackNoteId,
@@ -44,7 +48,12 @@ export {
   isRepositoryName,
   isUsername,
   MAX_REPOSITORY_NAME,
+  notebookId,
   PERSONAL_NOTEBOOK,
+  repositoryOfId,
+  sameLogin,
+  type NotebookRef,
+  type NotebookRepository,
 } from "./repository";
 export {
   folderOfTrashedKeepPath,

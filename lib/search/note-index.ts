@@ -1,5 +1,5 @@
 import MiniSearch, { type SearchOptions } from "minisearch";
-import { notebookName } from "@/lib/notebook-tree";
+import { placeOf } from "@/lib/notebook-tree";
 import { highlight, snippetOf, tagSegments, type Segment } from "./snippet";
 
 /** The fields of a note the index reads; `Note` from the device store satisfies it. */
@@ -65,7 +65,7 @@ const sameText = (a: SearchableNote, b: SearchableNote) =>
 
 /** Where a note is: its notebook's name, then its folders. */
 export function notePath(note: Pick<SearchableNote, "notebook" | "folder">): string[] {
-  return [notebookName(note.notebook), ...(note.folder ? note.folder.split("/") : [])];
+  return placeOf(note);
 }
 
 /** The terms of a result that matched in `field`. */

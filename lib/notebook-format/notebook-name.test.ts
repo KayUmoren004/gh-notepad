@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { checkNotebookName, notebookSlug, usernameToInvite } from "./notebook-name";
+import { checkNotebookName, notebookSlug, usernameToInvite } from ".";
 
 describe("a shared notebook's name", () => {
   it.each([

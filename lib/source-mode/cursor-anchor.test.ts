@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { cursorAnchor, findAnchor, type CursorLocation } from "./cursor-anchor";
+import { cursorAnchor, findAnchor, type CursorLocation } from ".";
 
 // The same note as rich text mode's textblocks and as source mode's lines.
 const blocks = [

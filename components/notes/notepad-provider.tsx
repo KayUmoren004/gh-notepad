@@ -1,10 +1,20 @@
 "use client";
 
 import { createContext, use, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
-import { deleteDeviceData, openDeviceStore, type Account, type DeviceStore, type FailedAttachment, type Note } from "@/lib/device-store";
+import {
+  deleteDeviceData,
+  openDeviceStore,
+  type Account,
+  type DeviceState,
+  type DeviceStore,
+  type FailedAttachment,
+  type Note,
+} from "@/lib/device-store";
 import { buildNotebookTrees, notebookName, recentNotes, type NotebookTree } from "@/lib/notebook-tree";
 import type { UiStateName } from "@/lib/dev-fixtures/states";
-import { createRemote, type Remote } from "@/lib/remote";
+import { compareNatural } from "@/lib/format";
+import { repositoryOfId, sameLogin } from "@/lib/notebook-format";
+import { createRemote, type Remote, type RemoteNotebook } from "@/lib/remote";
 import { createSyncEngine, type SyncEngine, type SyncStatus } from "@/lib/sync-engine";
 import { filterByTags, indexTags, type TagIndex } from "@/lib/tags";
 
@@ -16,16 +26,11 @@ export interface Notepad {
   remote: Remote;
 }
 
-/** A notebook on this device, as the shell names it. */
-export interface NotebookSummary {
+/** A notebook on this device, as the shell names it: `kind` and `role` as the notebook routes describe them. */
+export interface NotebookSummary extends Pick<RemoteNotebook, "owner" | "repo" | "kind" | "role"> {
   id: string;
   /** The repository's name: what the sidebar shows. */
   name: string;
-  owner: string;
-  repo: string;
-  kind: "personal" | "shared";
-  /** Whether the member owns it (and manages its collaborators) or collaborates on it. */
-  role: "owner" | "collaborator";
 }
 
 const NotepadContext = createContext<Notepad | null>(null);
@@ -114,15 +119,16 @@ export function useNotepad(): Notepad {
   return notepad;
 }
 
+/** The device store's state, re-rendering after every change to it. */
+export function useDeviceState(): DeviceState {
+  const { store } = useNotepad();
+  return useSyncExternalStore(store.subscribe, store.getState, store.getState);
+}
+
 /** Every note on the device, by title. */
 export function useNotes(): Note[] {
-  const { store } = useNotepad();
-  const { notes } = useSyncExternalStore(store.subscribe, store.getState, store.getState);
-  return useMemo(
-    () =>
-      [...notes.values()].sort((a, b) => a.title.localeCompare(b.title, undefined, { numeric: true, sensitivity: "base" })),
-    [notes],
-  );
+  const { notes } = useDeviceState();
+  return useMemo(() => [...notes.values()].sort((a, b) => compareNatural(a.title, b.title)), [notes]);
 }
 
 /** Narrows the notes a list shows: with `tags`, only the notes carrying every one of them. */
@@ -143,7 +149,7 @@ function useTagSelection(tags: readonly string[] | undefined): readonly string[]
  */
 export function useNotebookTrees({ tags }: NoteListOptions = {}): NotebookTree[] {
   const { store } = useNotepad();
-  const { notes, notebooks, folders } = useSyncExternalStore(store.subscribe, store.getState, store.getState);
+  const { notes, notebooks, folders } = useDeviceState();
   const selected = useTagSelection(tags);
   return useMemo(() => {
     const trees = buildNotebookTrees(filterByTags(notes.values(), selected), {
@@ -158,16 +164,14 @@ export function useNotebookTrees({ tags }: NoteListOptions = {}): NotebookTree[]
 /** Every notebook on the device: the personal notebook first, then the shared ones by name. */
 export function useNotebooks(): NotebookSummary[] {
   const { store } = useNotepad();
-  const { notebooks } = useSyncExternalStore(store.subscribe, store.getState, store.getState);
+  const { notebooks } = useDeviceState();
   return useMemo(() => {
     const { login } = store.account;
-    const [personalOwner] = store.personalNotebook.split("/");
     const summaries = new Map<string, NotebookSummary>();
     summaries.set(store.personalNotebook, {
       id: store.personalNotebook,
       name: notebookName(store.personalNotebook),
-      owner: personalOwner,
-      repo: notebookName(store.personalNotebook),
+      ...repositoryOfId(store.personalNotebook),
       kind: "personal",
       role: "owner",
     });
@@ -179,12 +183,11 @@ export function useNotebooks(): NotebookSummary[] {
         owner: notebook.owner,
         repo: notebook.repo,
         kind: "shared",
-        role: notebook.owner.toLowerCase() === login.toLowerCase() ? "owner" : "collaborator",
+        role: sameLogin(notebook.owner, login) ? "owner" : "collaborator",
       });
     }
     const [personal, ...shared] = summaries.values();
-    const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
-    shared.sort((a, b) => collator.compare(a.name, b.name) || a.id.localeCompare(b.id));
+    shared.sort((a, b) => compareNatural(a.name, b.name) || a.id.localeCompare(b.id));
     return [personal, ...shared];
   }, [notebooks, store.account, store.personalNotebook]);
 }
@@ -197,16 +200,14 @@ export function useNotebook(id: string): NotebookSummary | undefined {
 
 /** The last edited notes, newest first, at most `limit`; with `tags`, among the matching notes only. */
 export function useRecentNotes(limit: number, { tags }: NoteListOptions = {}): Note[] {
-  const { store } = useNotepad();
-  const { notes } = useSyncExternalStore(store.subscribe, store.getState, store.getState);
+  const { notes } = useDeviceState();
   const selected = useTagSelection(tags);
   return useMemo(() => recentNotes(filterByTags(notes.values(), selected), limit), [notes, selected, limit]);
 }
 
 /** Every tag across the device's notebooks, with how many notes carry each. */
 export function useTagIndex(): TagIndex {
-  const { store } = useNotepad();
-  const { notes } = useSyncExternalStore(store.subscribe, store.getState, store.getState);
+  const { notes } = useDeviceState();
   return useMemo(() => indexTags(notes.values()), [notes]);
 }
 

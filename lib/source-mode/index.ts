@@ -11,9 +11,9 @@
  *   source mode.
  *
  * Nothing here loads CodeMirror itself: the note editor imports this module
- * whichever mode a note is in. The theme (`./theme`) and the merge of a
- * change from elsewhere (`./merge`) belong to the editor component, which is
- * loaded on demand, and are imported from their files.
+ * whichever mode a note is in. The theme and the merge of a change from
+ * elsewhere belong to the editor component, which is loaded on demand: they
+ * are the module's second entry, `@/lib/source-mode/editor`.
  */
 export { cursorAnchor, findAnchor, type CursorAnchor, type CursorLocation } from "./cursor-anchor";
 export { joinLineEnding, splitLineEnding, type LineEnding } from "./line-endings";

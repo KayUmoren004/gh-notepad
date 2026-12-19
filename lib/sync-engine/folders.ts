@@ -1,7 +1,8 @@
 import type { FolderMove, FolderPullChange, FolderRecord, SyncRecord } from "@/lib/device-store";
+import { formatNumber } from "@/lib/format";
 import { folderKeepPath, folderName, folderOfPath, isInFolder, isInsideOrSelf, movedPath, titleOfPath } from "@/lib/notebook-format";
 import type { FileChange } from "@/lib/remote";
-import { count, type ChangeUnit } from "./batches";
+import { type ChangeUnit } from "./batches";
 
 /**
  * Decides what a pull does to the folders kept on their own, given the
@@ -75,14 +76,14 @@ export function moveMessage(
   }
   if (dirty.length === 0 && folders.length > 0) {
     if (folders.length > 1) {
-      return folders.every((record) => record.base === null) ? `Add ${count(folders.length)} folders` : `Update ${count(folders.length)} folders`;
+      return folders.every((record) => record.base === null) ? `Add ${formatNumber(folders.length)} folders` : `Update ${formatNumber(folders.length)} folders`;
     }
     const [{ base, path }] = folders;
     return base === null ? `Add folder "${folderName(path)}"` : folderMoveMessage(base, path);
   }
   if (dirty.length > 1 && folders.length === 0 && dirty.every(isPureMove)) {
     const destinations = new Set(dirty.map((record) => folderOfPath(record.path)));
-    const message = `Move ${count(dirty.length)} notes`;
+    const message = `Move ${formatNumber(dirty.length)} notes`;
     if (destinations.size !== 1) return message;
     const [destination] = destinations;
     return `${message} to ${destination || "the top level"}`;

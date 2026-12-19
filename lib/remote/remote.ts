@@ -4,33 +4,27 @@ import {
   type ApiErrorBody,
   type AttachmentBlobResponse,
   type BlobsResponse,
+  type Collaborator,
+  type CollaboratorsResponse,
   type CommitResponse,
   type FileAtResponse,
   type FileChange,
   type FilesResponse,
   type HeadResponse,
+  type InvitationsResponse,
+  type InviteResponse,
+  type RemoteNotebook,
+  type NotebookInvitation,
   type NotebookRef,
+  type NotebookRepository,
+  type NotebookResponse,
+  type NotebooksResponse,
   type RemoteFile,
   type RevokeShareResponse,
   type ShareResponse,
   type RemoteVersion,
   type VersionsResponse,
 } from "./contract";
-// Type-only: the shared-notebook routes' reply shapes, erased at build time, so nothing server-only is loaded.
-import type {
-  Collaborator,
-  CollaboratorsResponse,
-  InvitationsResponse,
-  InviteResponse,
-  Notebook as RemoteNotebook,
-  NotebookInvitation,
-  NotebookRepository,
-  NotebookResponse,
-  NotebooksResponse,
-} from "@/lib/shared-notebooks-api";
-
-export type { Collaborator, InviteResponse, NotebookInvitation, NotebookRepository, RemoteNotebook };
-
 /**
  * Why a remote call failed, in the terms sync acts on:
  * - `offline`: the app's server couldn't be reached; try again on reconnect.
@@ -54,6 +48,16 @@ export class RemoteError extends Error {
     super(message);
     this.name = "RemoteError";
   }
+}
+
+/** Whether a call failed because the app's server couldn't be reached: worth trying again once back online. */
+export function isOffline(error: unknown): boolean {
+  return error instanceof RemoteError && error.kind === "offline";
+}
+
+/** What to tell the member about a failed call: its own message, or `fallback` when it has none. */
+export function problemOf(error: unknown, fallback: string): string {
+  return error instanceof Error && error.message ? error.message : fallback;
 }
 
 export type CommitResult =

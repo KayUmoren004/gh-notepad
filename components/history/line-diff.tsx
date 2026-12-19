@@ -21,7 +21,7 @@ export function LineDiff({ before, after }: { before: string; after: string }) {
   }
 
   return (
-    <div className="font-mono text-[13px] leading-6" aria-label="Changes since this version">
+    <div className="font-mono text-code leading-6" aria-label="Changes since this version">
       {hunks.map((hunk, index) =>
         hunk.kind === "gap" ? (
           <p key={index} className="my-1 border-y border-dashed px-3 text-xs text-muted-foreground select-none">

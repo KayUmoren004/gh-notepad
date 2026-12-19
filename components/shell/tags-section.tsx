@@ -3,12 +3,11 @@
 import { Check, ChevronDown, ChevronRight, Hash } from "lucide-react";
 import { useMemo } from "react";
 import { useTagIndex } from "@/components/notes/notepad-provider";
+import { formatNumber } from "@/lib/format";
 import { formatNoteCount } from "@/lib/notebook-tree";
 import { tagKey, type TagEntry } from "@/lib/tags";
 import { cn } from "@/lib/utils";
 import { useDevicePreference } from "./device-preferences";
-
-const number = new Intl.NumberFormat("en");
 
 /** The tags the sidebar is filtered by: a note shows only when it carries every one of them. */
 export interface TagFilter {
@@ -85,7 +84,7 @@ export function TagsSection({ filter }: { filter: TagFilter }) {
         <Hash aria-hidden className="size-4 shrink-0" />
         <span className="truncate">Tags</span>
         <span aria-hidden className="ml-auto shrink-0 text-xs text-muted-foreground/70 tabular-nums">
-          {selected.size > 0 ? `${number.format(selected.size)} selected` : number.format(rows.length)}
+          {selected.size > 0 ? `${formatNumber(selected.size)} selected` : formatNumber(rows.length)}
         </span>
         <Chevron aria-hidden className="size-3.5 shrink-0 text-muted-foreground/70" />
       </button>
@@ -121,7 +120,7 @@ export function TagsSection({ filter }: { filter: TagFilter }) {
                     )}
                     <span className="min-w-0 flex-1 truncate">{tag.name}</span>
                     <span aria-hidden className="shrink-0 text-xs text-muted-foreground/70 tabular-nums">
-                      {number.format(tag.count)}
+                      {formatNumber(tag.count)}
                     </span>
                   </button>
                 </li>

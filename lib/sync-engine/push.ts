@@ -1,7 +1,8 @@
 import type { FolderMove, FolderRecord, SyncRecord } from "@/lib/device-store";
+import { formatNumber } from "@/lib/format";
 import { folderOfPath, titleOfPath } from "@/lib/notebook-format";
 import type { FileChange } from "@/lib/remote";
-import { count, type ChangeUnit, type PushedNote } from "./batches";
+import { type ChangeUnit, type PushedNote } from "./batches";
 import { folderUnits, moveMessage } from "./folders";
 import { deleteUnits, NO_DELETIONS, trashMessage, type Deletions } from "./trash";
 
@@ -49,7 +50,7 @@ function unitFor(record: SyncRecord): ChangeUnit {
 
 /** A readable message: `Update "Groceries"`, `Rename "A" to "B"`, `Move "X" to Recipes`, `Update 1,234 notes`. */
 export function commitMessage(dirty: readonly SyncRecord[]): string {
-  if (dirty.length !== 1) return `Update ${count(dirty.length)} notes`;
+  if (dirty.length !== 1) return `Update ${formatNumber(dirty.length)} notes`;
   const [{ path, base }] = dirty;
   const title = titleOfPath(path);
   if (!base) return `Add "${title}"`;

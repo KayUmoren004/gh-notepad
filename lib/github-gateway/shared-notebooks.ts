@@ -1,6 +1,7 @@
 import "server-only";
-import { GitHubError, record, text, type ApiCall } from "./http";
-import { PERSONAL_NOTEBOOK } from "./notebooks";
+import { isPersonalNotebook, sameLogin, type NotebookRepository } from "@/lib/notebook-format";
+import type { Collaborator, NotebookInvitation, RemoteNotebook as Notebook } from "@/lib/remote";
+import { asRecord, GitHubError, nonEmptyString, type ApiCall } from "./http";
 
 /**
  * The GitHub side of shared notebooks (ADR 0004, research §6): creating them,
@@ -24,45 +25,6 @@ const SHARED_NOTEBOOK_DESCRIPTION = "A shared notebook, kept by gh-notepad";
 /** Pages of 100 (GitHub's maximum), and a bound so a misbehaving `Link` header can't loop forever. */
 const PER_PAGE = 100;
 const MAX_PAGES = 50;
-
-/** A notebook the member can open. */
-export interface Notebook {
-  owner: string;
-  repo: string;
-  /** The branch the app reads and writes: the repository's default branch. */
-  branch: string;
-  /** `personal` for the member's own `my-notes`; every other notebook is shared. */
-  kind: "personal" | "shared";
-  /** Whether the member owns the notebook (and manages its collaborators) or collaborates on it. */
-  role: "owner" | "collaborator";
-}
-
-/** Which notebook an operation acts on. */
-export type NotebookRepository = Pick<Notebook, "owner" | "repo">;
-
-export interface Collaborator {
-  login: string;
-  avatarUrl: string;
-  role: "owner" | "collaborator";
-}
-
-/** An open invitation to collaborate on a notebook, until the invitee accepts it or it is cancelled. */
-export interface NotebookInvitation {
-  id: number;
-  notebook: NotebookRepository;
-  invitee: string;
-  inviter: string;
-  /** ISO 8601, as GitHub sent it. */
-  createdAt: string;
-  /** GitHub expires pending invitations after 7 days; an expired one can't be accepted. */
-  expired: boolean;
-  /**
-   * Whether the repository carries the description the app gives every shared
-   * notebook it creates: the only sign of a notebook GitHub shows an invitee
-   * before they accept. The topic decides once they have (`listNotebooks`).
-   */
-  markedAsNotebook: boolean;
-}
 
 export type CreateNotebookOutcome = { status: "created"; notebook: Notebook } | { status: "name-taken" };
 
@@ -103,10 +65,6 @@ function repoPath({ owner, repo }: NotebookRepository): string {
   return `/repos/${segment(owner)}/${segment(repo)}`;
 }
 
-function sameLogin(a: string, b: string): boolean {
-  return a.toLowerCase() === b.toLowerCase();
-}
-
 /** The `rel="next"` URL of a `Link` header, if any. */
 function nextLink(response: Response): string | undefined {
   const header = response.headers.get("link") ?? "";
@@ -114,13 +72,13 @@ function nextLink(response: Response): string | undefined {
 }
 
 function invitationFrom(value: unknown): NotebookInvitation {
-  const body = record(value);
-  const repository = record(body.repository);
-  const owner = text(record(repository.owner).login);
-  const repo = text(repository.name);
-  const invitee = text(record(body.invitee).login);
-  const inviter = text(record(body.inviter).login);
-  const createdAt = text(body.created_at);
+  const body = asRecord(value);
+  const repository = asRecord(body.repository);
+  const owner = nonEmptyString(asRecord(repository.owner).login);
+  const repo = nonEmptyString(repository.name);
+  const invitee = nonEmptyString(asRecord(body.invitee).login);
+  const inviter = nonEmptyString(asRecord(body.inviter).login);
+  const createdAt = nonEmptyString(body.created_at);
   if (typeof body.id !== "number" || !owner || !repo || !invitee || !inviter || !createdAt) {
     throw new GitHubError("Unexpected repository invitation", 502);
   }
@@ -155,15 +113,15 @@ export function sharedNotebooksGitHub(api: ApiCall, login: string): SharedNotebo
   }
 
   function notebookFrom(value: unknown): Notebook | null {
-    const body = record(value);
-    const owner = text(record(body.owner).login);
-    const repo = text(body.name);
-    const branch = text(body.default_branch);
+    const body = asRecord(value);
+    const owner = nonEmptyString(asRecord(body.owner).login);
+    const repo = nonEmptyString(body.name);
+    const branch = nonEmptyString(body.default_branch);
     if (!owner || !repo || !branch) throw new GitHubError("Unexpected repository response", 502);
     const topics = Array.isArray(body.topics) ? body.topics : [];
     const owned = sameLogin(owner, login);
     // The personal notebook is a notebook whether or not it carries the topic.
-    const personal = owned && repo.toLowerCase() === PERSONAL_NOTEBOOK;
+    const personal = isPersonalNotebook({ owner, repo }, login);
     if (!personal && !topics.includes(NOTEBOOK_TOPIC)) return null;
     return { owner, repo, branch, kind: personal ? "personal" : "shared", role: owned ? "owner" : "collaborator" };
   }
@@ -202,7 +160,7 @@ export function sharedNotebooksGitHub(api: ApiCall, login: string): SharedNotebo
           method: "POST",
           body: { name, description: SHARED_NOTEBOOK_DESCRIPTION, private: true, auto_init: true },
         });
-        created = record(await response.json());
+        created = asRecord(await response.json());
       } catch (error) {
         // GitHub's 422 doesn't say which rule failed; a repository already there by that name does.
         if (error instanceof GitHubError && error.status === 422 && (await exists(repoPath({ owner: login, repo: name })))) {
@@ -219,11 +177,11 @@ export function sharedNotebooksGitHub(api: ApiCall, login: string): SharedNotebo
     listCollaborators: async (notebook) => {
       const people = await all(`${repoPath(notebook)}/collaborators`);
       return people.map((value) => {
-        const body = record(value);
-        const person = text(body.login);
+        const body = asRecord(value);
+        const person = nonEmptyString(body.login);
         if (!person) throw new GitHubError("Unexpected collaborator", 502);
         const role = sameLogin(person, notebook.owner) ? "owner" : "collaborator";
-        return { login: person, avatarUrl: text(body.avatar_url) ?? "", role };
+        return { login: person, avatarUrl: nonEmptyString(body.avatar_url) ?? "", role };
       });
     },
 

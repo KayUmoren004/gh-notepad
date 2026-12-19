@@ -6,6 +6,7 @@ import { useEditorState } from "@tiptap/react";
 import { BubbleMenu } from "@tiptap/react/menus";
 import { BetweenHorizontalEnd, BetweenVerticalEnd, Bold, Code, Italic, Link, Strikethrough, Trash2 } from "lucide-react";
 import { type RefObject, useRef } from "react";
+import { FINE_POINTER, matchesMedia } from "@/components/shell/media";
 import { cn } from "@/lib/utils";
 import type { InputModality } from "./input-modality";
 import { LinkField } from "./link-field";
@@ -15,11 +16,11 @@ import { ToolbarButton } from "./toolbar-button";
 export const popoverSurface = cn(
   "flex items-center gap-0.5 rounded-lg bg-popover p-1 text-popover-foreground shadow-lg ring-1 ring-foreground/10",
   "data-[side=top]:origin-bottom data-[side=bottom]:origin-top",
-  "data-[animate=true]:animate-in data-[animate=true]:fade-in-0 data-[animate=true]:duration-150 data-[animate=true]:ease-out",
+  "data-[animate=true]:animate-in data-[animate=true]:fade-in-0 data-[animate=true]:duration-(--duration-fast) data-[animate=true]:ease-out",
   "motion-safe:data-[animate=true]:zoom-in-95 motion-safe:data-[animate=true]:data-[side=top]:slide-in-from-bottom-1 motion-safe:data-[animate=true]:data-[side=bottom]:slide-in-from-top-1",
 );
 
-const finePointer = () => window.matchMedia("(pointer: fine)").matches;
+const finePointer = () => matchesMedia(FINE_POINTER);
 
 /** Which side of its anchor a popover ended up on, for its transform origin. */
 function orient(surface: HTMLElement | null, anchorTop: number) {

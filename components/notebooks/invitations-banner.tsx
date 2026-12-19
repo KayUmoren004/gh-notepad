@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useNotepad } from "@/components/notes/notepad-provider";
 import { Button } from "@/components/ui/button";
-import type { NotebookInvitation } from "@/lib/remote";
+import { problemOf, type NotebookInvitation } from "@/lib/remote";
 import { cn } from "@/lib/utils";
 
 /** How often the member's invitations are looked up while the app is visible, and the least time between two looks (focus, visibility). */
@@ -66,7 +66,7 @@ export function InvitationsBanner({ className }: { className?: string }) {
       // The notebook is the member's now: sync brings it onto the device.
       engine.refreshNotebooks().catch(() => undefined);
     } catch (error) {
-      setProblem(error instanceof Error ? error.message : "The invitation couldn't be accepted");
+      setProblem(problemOf(error, "The invitation couldn't be accepted"));
       void look(true);
     } finally {
       setBusy(null);

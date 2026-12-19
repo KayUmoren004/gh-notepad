@@ -1,7 +1,8 @@
 import type { MetadataRoute } from "next";
+import { themeColors } from "./theme-colors";
 
-/** Matches `--background` in app/globals.css and `themeColor` in app/layout.tsx. */
-const background = "#191817";
+/** `--background`, as app/layout.tsx's `themeColor` has it too. */
+const background = themeColors.background;
 
 /** What the browser needs to install the app; the icons come from scripts/generate-icons.mjs. */
 export default function manifest(): MetadataRoute.Manifest {

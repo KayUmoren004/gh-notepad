@@ -6,9 +6,10 @@ import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { RemoteError, type Collaborator, type NotebookInvitation } from "@/lib/remote";
+import { formatNumber } from "@/lib/format";
+import { sameLogin, usernameToInvite } from "@/lib/notebook-format";
+import { problemOf, RemoteError, type Collaborator, type NotebookInvitation, type NotebookRepository } from "@/lib/remote";
 import { cn } from "@/lib/utils";
-import { usernameToInvite } from "./notebook-name";
 
 type People =
   | { state: "loading" }
@@ -56,7 +57,7 @@ export function NotebookSettingsDialog({
         if (!cancelled) setAnswer({ request, people: { state: "loaded", collaborators, invitations } });
       },
       (error: unknown) => {
-        const message = error instanceof Error ? error.message : "Couldn't load";
+        const message = problemOf(error, "Couldn't load");
         if (!cancelled) setAnswer({ request, people: { state: "failed", message } });
       },
     );
@@ -111,7 +112,7 @@ export function NotebookSettingsDialog({
                 key: person.login,
                 login: person.login,
                 avatarUrl: person.avatarUrl,
-                tag: person.role === "owner" ? "Owner" : person.login.toLowerCase() === store.account.login.toLowerCase() ? "You" : null,
+                tag: person.role === "owner" ? "Owner" : sameLogin(person.login, store.account.login) ? "You" : null,
                 action:
                   owner && person.role !== "owner"
                     ? {
@@ -164,7 +165,7 @@ function InviteForm({
   notebook,
   onInvited,
 }: {
-  notebook: { owner: string; repo: string };
+  notebook: NotebookRepository;
   onInvited: (invitation: NotebookInvitation) => void;
 }) {
   const { remote } = useNotepad();
@@ -253,7 +254,7 @@ function PeopleList({ heading, people }: { heading: string; people: Person[] }) 
     <section aria-labelledby={headingId} className="flex flex-col gap-1">
       <h3 id={headingId} className="flex items-baseline gap-2 text-xs font-medium text-muted-foreground select-none">
         {heading}
-        <span className="tabular-nums">{people.length.toLocaleString()}</span>
+        <span className="tabular-nums">{formatNumber(people.length)}</span>
       </h3>
       <ul className="-mx-1 flex max-h-56 flex-col overflow-y-auto overscroll-contain">
         {people.map((person) => (
@@ -275,7 +276,7 @@ function PersonRow({ person }: { person: Person }) {
     try {
       await person.action.run();
     } catch (error) {
-      setFailure(error instanceof Error ? error.message : "That didn't work");
+      setFailure(problemOf(error, "That didn't work"));
       setBusy(false);
     }
   }

@@ -1,5 +1,6 @@
 import { attachmentLink } from "@/lib/attachments";
 import type { DeviceStore } from "@/lib/device-store";
+import { formatCount } from "@/lib/format";
 import { RemoteError, type FileChange, type NotebookRef, type Remote } from "@/lib/remote";
 import type { ChangeUnit } from "./batches";
 
@@ -69,7 +70,7 @@ export function attachmentUnits(units: readonly ChangeUnit[], attachments: Attac
 export function withAttachments(message: string, changedNotes: number, attachments: AttachmentsPush): string {
   const count = attachments.paths.length;
   if (count === 0) return message;
-  const added = `add ${count} ${count === 1 ? "attachment" : "attachments"}`;
+  const added = `add ${formatCount(count, "attachment")}`;
   if (changedNotes === 0) return added.charAt(0).toUpperCase() + added.slice(1);
   return `${message} and ${added}`;
 }

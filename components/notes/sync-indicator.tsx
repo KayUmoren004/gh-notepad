@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import type { Note } from "@/lib/device-store";
+import { formatNumber } from "@/lib/format";
 import type { SyncStatus } from "@/lib/sync-engine";
 import { cn } from "@/lib/utils";
 import { useSyncStatus } from "./notepad-provider";
@@ -13,7 +14,6 @@ interface Indication {
   tone: "quiet" | "busy" | "warning";
 }
 
-const numbers = new Intl.NumberFormat();
 
 /** Saved (on this device) and Synced (matches GitHub) are separate states, shown separately (ADR 0002). */
 function indicate(note: Note, saving: boolean, status: SyncStatus): Indication {
@@ -24,7 +24,7 @@ function indicate(note: Note, saving: boolean, status: SyncStatus): Indication {
     case "syncing": {
       // A sync of more than one commit says how far it has come: "Syncing 2 of 3…".
       const { progress } = status;
-      const part = progress ? ` ${numbers.format(progress.done + 1)} of ${numbers.format(progress.total)}` : "";
+      const part = progress ? ` ${formatNumber(progress.done + 1)} of ${formatNumber(progress.total)}` : "";
       return {
         label: `Saved · Syncing${part}…`,
         detail: `${saved}; syncing to GitHub${part && `, part${part}`}`,

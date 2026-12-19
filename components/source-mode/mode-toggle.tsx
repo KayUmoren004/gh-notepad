@@ -55,7 +55,7 @@ export function ModeToggle({ mode, onChange, className }: ModeToggleProps) {
           onPointerDown={(event) => event.preventDefault()}
           onMouseDown={(event) => event.preventDefault()}
           onClick={() => onChange(option.mode)}
-          className="pressable inline-flex h-full items-center rounded-[min(var(--radius-md),12px)] px-2.5 text-xs font-medium whitespace-nowrap text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 aria-pressed:bg-background aria-pressed:text-foreground aria-pressed:shadow-xs"
+          className="pressable inline-flex h-full items-center rounded-md px-2.5 text-xs font-medium whitespace-nowrap text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 aria-pressed:bg-background aria-pressed:text-foreground aria-pressed:shadow-xs"
         >
           <option.icon aria-hidden className="size-4 md:hidden" />
           <span className="max-md:sr-only">{option.label}</span>

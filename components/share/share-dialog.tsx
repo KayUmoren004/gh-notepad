@@ -6,7 +6,7 @@ import { useNote, useNotepad, useSyncStatus } from "@/components/notes/notepad-p
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { RemoteError } from "@/lib/remote";
+import { isOffline, problemOf, RemoteError } from "@/lib/remote";
 import { newShareId, sharePath } from "@/lib/share";
 import { useSharingAvailable } from "./sharing-available";
 
@@ -21,10 +21,10 @@ export interface ShareDialogProps {
   onOpenChange: (open: boolean) => void;
 }
 
-function problemOf(error: unknown, fallback: string): string {
-  if (error instanceof RemoteError && error.kind === "offline") return "You're offline";
+function shareProblem(error: unknown, fallback: string): string {
+  if (isOffline(error)) return "You're offline";
   if (error instanceof RemoteError && error.kind === "signed-out") return "Sign in again first";
-  return error instanceof Error && error.message ? error.message : fallback;
+  return problemOf(error, fallback);
 }
 
 /**
@@ -73,7 +73,7 @@ export function ShareDialog({ noteId, open, onOpenChange }: ShareDialogProps) {
       await engine.sync();
     } catch (error) {
       // The link exists on the note already; the copy is published by the sync that gets through.
-      setProblem(`${problemOf(error, "The link couldn't be published yet")}; it's published when this note next syncs`);
+      setProblem(`${shareProblem(error, "The link couldn't be published yet")}; it's published when this note next syncs`);
     }
     setPhase("idle");
   }
@@ -102,7 +102,7 @@ export function ShareDialog({ noteId, open, onOpenChange }: ShareDialogProps) {
       store.setShare(noteId, null);
       engine.requestSync();
     } catch (error) {
-      setProblem(`Couldn't stop sharing: ${problemOf(error, "try again")}`);
+      setProblem(`Couldn't stop sharing: ${shareProblem(error, "try again")}`);
     }
     setPhase("idle");
   }

@@ -6,8 +6,7 @@ import { EditorState, Transaction } from "@codemirror/state";
 import { EditorView, keymap, placeholder as placeholderText } from "@codemirror/view";
 import { type Ref, useEffect, useImperativeHandle, useLayoutEffect, useRef } from "react";
 import { joinLineEnding, minimalChanges, splitLineEnding, type CursorLocation, type LineEnding } from "@/lib/source-mode";
-import { mergeIncoming } from "@/lib/source-mode/merge";
-import { sourceTheme } from "@/lib/source-mode/theme";
+import { mergeIncoming, sourceTheme } from "@/lib/source-mode/editor";
 import { cn } from "@/lib/utils";
 
 export interface SourceModeProps {

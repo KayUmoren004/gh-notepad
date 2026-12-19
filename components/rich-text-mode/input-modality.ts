@@ -1,6 +1,7 @@
 "use client";
 
 import { type RefObject, useEffect, useRef } from "react";
+import { COARSE_POINTER, matchesMedia } from "@/components/shell/media";
 
 export type InputModality = "pointer" | "keyboard";
 
@@ -30,5 +31,5 @@ export function useInputModality(): RefObject<InputModality> {
 
 /** Whether the primary pointer is coarse (a finger), which gets the formatting bar above the keyboard. */
 export function isCoarsePointer(): boolean {
-  return typeof window !== "undefined" && window.matchMedia("(pointer: coarse)").matches;
+  return matchesMedia(COARSE_POINTER);
 }
