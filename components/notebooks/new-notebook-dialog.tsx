@@ -8,9 +8,9 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { notebookId } from "@/lib/device-store";
+import { checkNotebookName } from "@/lib/notebook-format";
 import { RemoteError } from "@/lib/remote";
 import { cn } from "@/lib/utils";
-import { checkNotebookName } from "./notebook-name";
 
 /**
  * The sidebar's "New shared notebook" action: a small button by the Notebooks

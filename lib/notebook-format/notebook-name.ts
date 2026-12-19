@@ -5,7 +5,7 @@
  * is lowercased too, the way the app names notebooks everywhere. The app shows
  * the member what will be created, and explains what it can't.
  */
-import { isUsername, MAX_REPOSITORY_NAME, PERSONAL_NOTEBOOK } from "@/lib/notebook-format";
+import { isUsername, MAX_REPOSITORY_NAME, PERSONAL_NOTEBOOK } from "./repository";
 
 export interface NotebookNameCheck {
   /** The repository name the typed name becomes; `""` when nothing usable was typed. */

@@ -7,10 +7,9 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { formatNumber } from "@/lib/format";
-import { sameLogin } from "@/lib/notebook-format";
+import { sameLogin, usernameToInvite } from "@/lib/notebook-format";
 import { RemoteError, type Collaborator, type NotebookInvitation, type NotebookRepository } from "@/lib/remote";
 import { cn } from "@/lib/utils";
-import { usernameToInvite } from "./notebook-name";
 
 type People =
   | { state: "loading" }

@@ -14,7 +14,8 @@
  * - A notebook is a repository (`repository.ts`): where it lives
  *   (`NotebookRef`), its id on the device (`owner/repo`, lowercased), GitHub's
  *   rules for account and repository names and logins, and the personal
- *   notebook's name, `my-notes`.
+ *   notebook's name, `my-notes`. A shared notebook's name as the member types
+ *   it becomes its repository name, or says why it can't (`notebook-name.ts`).
  */
 export {
   FOLDER_KEEP,
@@ -28,6 +29,7 @@ export {
   sanitizeFolderName,
   uniqueFolderName,
 } from "./folders";
+export { checkNotebookName, notebookSlug, usernameToInvite, type NotebookNameCheck } from "./notebook-name";
 export { readNote, writeNote, type NoteChanges, type NoteFields } from "./note-file";
 export {
   fallbackNoteId,
