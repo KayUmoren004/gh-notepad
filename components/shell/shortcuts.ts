@@ -3,7 +3,7 @@
 import { useEffect } from "react";
 
 export interface Shortcuts {
-  /** ⌘N / Ctrl+N. */
+  /** ⌥⌘N / Ctrl+Alt+N, which a browser tab leaves to the page; ⌘N / Ctrl+N too, which only the installed app gets. */
   newNote: () => void;
   /** ⌘\ / Ctrl+\. */
   toggleSidebar: () => void;
@@ -19,7 +19,15 @@ export interface Shortcuts {
 export function useShortcuts({ newNote, toggleSidebar, search }: Shortcuts) {
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey || event.repeat || event.isComposing) return;
+      if (!(event.metaKey || event.ctrlKey) || event.shiftKey || event.repeat || event.isComposing) return;
+      if (event.altKey) {
+        // By the key's place, since Option changes the character on a Mac. AltGr (Ctrl+Alt on Windows) types
+        // letters such as ń on some layouts: those keep typing.
+        if (event.code !== "KeyN" || event.getModifierState("AltGraph")) return;
+        event.preventDefault();
+        newNote();
+        return;
+      }
       const key = event.key.toLowerCase();
       const action = key === "n" ? newNote : key === "k" ? search : event.key === "\\" ? toggleSidebar : null;
       if (!action) return;

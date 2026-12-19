@@ -3,7 +3,7 @@
 import { Trash2 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { DESKTOP, NoteScreen, Sidebar, SidebarProvider, TopBar, useMediaQuery, useNoteRoute, useShortcuts, useSidebar, type BackHandler, type ScreenPhase } from "@/components/shell";
-import { modifierLabel } from "@/components/shell/media";
+import { newNoteShortcutLabel } from "@/components/shell/media";
 import { CommandPalette, usePaletteAction } from "@/components/palette";
 import { SharingAvailableProvider } from "@/components/share";
 import { TrashView } from "@/components/trash";
@@ -221,7 +221,7 @@ function NothingOpen() {
       <div className="flex flex-1 items-center justify-center px-6">
         <p className="max-w-xs text-center text-sm text-pretty text-muted-foreground">
           Pick a note from the sidebar, or press{" "}
-          <kbd className="rounded-sm bg-muted px-1.5 py-0.5 font-mono text-xs text-foreground">{modifierLabel()}N</kbd> to
+          <kbd className="rounded-sm bg-muted px-1.5 py-0.5 font-mono text-xs text-foreground">{newNoteShortcutLabel()}</kbd> to
           start a new one.
         </p>
       </div>

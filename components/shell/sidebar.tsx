@@ -12,7 +12,7 @@ import { flattenTrees, keysAbove, notebookKey } from "@/lib/notebook-tree";
 import { cn } from "@/lib/utils";
 import { useDevicePreference } from "./device-preferences";
 import { NewFolderAction } from "./folder-dialogs";
-import { modifierLabel } from "./media";
+import { modifierLabel, newNoteShortcutLabel } from "./media";
 import { pathOfNote } from "./note-route";
 import { NotebookTree } from "./notebook-tree";
 import { useSidebar } from "./sidebar-state";
@@ -107,7 +107,7 @@ export function Sidebar({ member, openId, onOpen, onCreate, onSearch, trashOpen 
           </Button>
         </div>
         <div className="mt-2 flex flex-col gap-px">
-          <SidebarAction icon={SquarePen} hint={`${hint}N`} onClick={() => onCreate()}>
+          <SidebarAction icon={SquarePen} hint={newNoteShortcutLabel()} onClick={() => onCreate()}>
             New note
           </SidebarAction>
           <NewFolderAction />

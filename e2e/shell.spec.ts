@@ -282,10 +282,20 @@ test("the keyboard starts a note without leaving it", async ({ page, signInAs, f
   await seedTree(fakeGitHub, login);
   await openTreeNotebook(page, signInAs, login);
 
-  await page.keyboard.press("ControlOrMeta+n");
+  // A browser tab keeps Ctrl+N / ⌘N for a new window, so the shortcut the app shows adds Alt (⌥).
+  const newNote = page.getByRole("button", { name: "New note" });
+  await expect(newNote).toContainText(/^New note(Ctrl\+Alt\+N|⌥⌘N)$/);
+  await page.keyboard.press("ControlOrMeta+Alt+n");
   await expect(page).toHaveURL(/\/notes\/[0-9a-f-]{36}$/);
   await expect(titleOf(page)).toBeFocused();
   await expect(titleOf(page)).toHaveValue(/^Untitled/);
+  const first = page.url();
+
+  // The installed app gets Ctrl+N / ⌘N too.
+  await page.keyboard.press("ControlOrMeta+n");
+  await expect(page).not.toHaveURL(first);
+  await expect(page).toHaveURL(/\/notes\/[0-9a-f-]{36}$/);
+  await expect(titleOf(page)).toBeFocused();
 });
 
 test("on a phone, going back returns to the tree where it was scrolled", async ({

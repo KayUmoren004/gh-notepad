@@ -23,8 +23,18 @@ export function useMediaQuery(query: string): boolean {
   );
 }
 
+const isMac = () => typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
+
 /** Whether a Mac keyboard (⌘) or another (Ctrl) is in front of the member, for shortcut hints. */
 export function modifierLabel(): string {
-  if (typeof navigator === "undefined") return "Ctrl+";
-  return /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘" : "Ctrl+";
+  return isMac() ? "⌘" : "Ctrl+";
+}
+
+/**
+ * The new-note shortcut as this keyboard writes it: the one that works in a
+ * browser tab, which keeps ⌘N / Ctrl+N for a new window (the installed app
+ * takes those too, unshown).
+ */
+export function newNoteShortcutLabel(): string {
+  return isMac() ? "⌥⌘N" : "Ctrl+Alt+N";
 }

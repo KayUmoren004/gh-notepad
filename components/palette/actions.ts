@@ -11,6 +11,8 @@ export interface PaletteAction {
   /** Words besides the label's that should find the action, space-separated. */
   keywords?: string;
   icon?: LucideIcon;
+  /** The keyboard shortcut that does the same, as this keyboard writes it, shown beside the label on desktop. */
+  shortcut?: string;
   run: () => void;
 }
 

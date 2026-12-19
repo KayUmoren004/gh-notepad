@@ -99,7 +99,7 @@ function Sidebar({ className }: { className?: string }) {
         </div>
         <SidebarItem icon={SquarePen}>
           New note
-          <span className="ml-auto font-mono text-xs text-muted-foreground">⌘N</span>
+          <span className="ml-auto font-mono text-xs text-muted-foreground">⌥⌘N</span>
         </SidebarItem>
         <SidebarItem icon={Search}>
           Search

@@ -4,6 +4,7 @@ import { Dialog } from "@base-ui/react/dialog";
 import { FileText, Search, SquarePen, X, type LucideIcon } from "lucide-react";
 import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useNotepad } from "@/components/notes/notepad-provider";
+import { newNoteShortcutLabel } from "@/components/shell/media";
 import { Button } from "@/components/ui/button";
 import { recentNotes } from "@/lib/notebook-tree";
 import { createNoteIndex, notePath, shortPath, type NoteIndex, type SearchResult, type Segment } from "@/lib/search";
@@ -26,7 +27,7 @@ export interface CommandPaletteProps {
 
 type Item =
   | { kind: "note"; key: string; title: string; segments: Segment[]; snippet: Segment[] | null; path: string[]; run: () => void }
-  | { kind: "action"; key: string; label: string; icon?: LucideIcon; run: () => void };
+  | { kind: "action"; key: string; label: string; icon?: LucideIcon; shortcut?: string; run: () => void };
 
 interface Group {
   label: string;
@@ -125,7 +126,7 @@ function Palette({
       );
       if (recent.length > 0) groups.push({ label: "Recent", items: recent });
     }
-    const actions: PaletteAction[] = [{ id: "new-note", label: "New note", keywords: "create", icon: SquarePen, run: onNewNote }, ...registered];
+    const actions: PaletteAction[] = [{ id: "new-note", label: "New note", keywords: "create", icon: SquarePen, shortcut: newNoteShortcutLabel(), run: onNewNote }, ...registered];
     const matching = actions.filter((action) => matchesAction(action, trimmed));
     if (matching.length > 0) {
       groups.push({
@@ -135,6 +136,7 @@ function Palette({
           key: `action:${action.id}`,
           label: action.label,
           icon: action.icon,
+          shortcut: action.shortcut,
           run: () => {
             close();
             action.run();
@@ -281,7 +283,14 @@ function Option({
           {item.snippet && <div className="truncate text-sm text-muted-foreground">{marked(item.snippet)}</div>}
         </div>
       ) : (
-        <span className="min-w-0 flex-1 truncate text-base md:text-sm">{item.label}</span>
+        <>
+          <span className="min-w-0 flex-1 truncate text-base md:text-sm">{item.label}</span>
+          {item.shortcut && (
+            <span aria-hidden className="hidden shrink-0 font-mono text-xs text-muted-foreground/70 md:inline">
+              {item.shortcut}
+            </span>
+          )}
+        </>
       )}
     </div>
   );
