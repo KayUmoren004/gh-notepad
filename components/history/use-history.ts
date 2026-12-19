@@ -3,18 +3,18 @@
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { useNotepad } from "@/components/notes/notepad-provider";
 import type { Note } from "@/lib/device-store";
-import { groupSessions, type Session, type Version } from "@/lib/history";
+import { groupSessions, type EditingSession, type Version } from "@/lib/history";
 import { readNote } from "@/lib/notebook-format";
 import { RemoteError } from "@/lib/remote";
 import { useOnline } from "./use-online";
 
 export type HistoryState =
   /** Fetching; `sessions` are what the device already knew, if anything. */
-  | { kind: "loading"; sessions: Session[] }
-  | { kind: "ready"; sessions: Session[] }
+  | { kind: "loading"; sessions: EditingSession[] }
+  | { kind: "ready"; sessions: EditingSession[] }
   /** No connection: the sessions this device has cached, if any, can still be browsed. */
-  | { kind: "offline"; sessions: Session[] }
-  | { kind: "failed"; sessions: Session[]; message: string };
+  | { kind: "offline"; sessions: EditingSession[] }
+  | { kind: "failed"; sessions: EditingSession[]; message: string };
 
 export interface History {
   state: HistoryState;

@@ -11,8 +11,8 @@ export interface Version {
   author: string;
 }
 
-/** Versions made in one sitting: commits less than `SESSION_GAP_MS` apart, newest first. */
-export interface Session {
+/** Versions made in one sitting: commits less than `EDITING_SESSION_GAP_MS` apart, newest first. */
+export interface EditingSession {
   versions: Version[];
   /** The newest version's date. */
   latest: string;
@@ -21,7 +21,7 @@ export interface Session {
 }
 
 /** Commits closer than this collapse into one session. */
-export const SESSION_GAP_MS = 10 * 60_000;
+export const EDITING_SESSION_GAP_MS = 10 * 60_000;
 
 /**
  * Groups versions into editing sessions: a version joins the session of the
@@ -29,10 +29,10 @@ export const SESSION_GAP_MS = 10 * 60_000;
  * stays one session however many syncs it took. Sessions and the versions in
  * them come newest first.
  */
-export function groupSessions(versions: readonly Version[], gapMs = SESSION_GAP_MS): Session[] {
+export function groupSessions(versions: readonly Version[], gapMs = EDITING_SESSION_GAP_MS): EditingSession[] {
   const ordered = [...versions].sort((a, b) => Date.parse(b.date) - Date.parse(a.date));
-  const sessions: Session[] = [];
-  let current: Session | null = null;
+  const sessions: EditingSession[] = [];
+  let current: EditingSession | null = null;
   for (const version of ordered) {
     if (current && Date.parse(current.earliest) - Date.parse(version.date) < gapMs) {
       current.versions.push(version);
