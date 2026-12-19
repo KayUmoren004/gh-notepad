@@ -72,8 +72,11 @@ export interface WorldOptions {
   members?: string[];
   /** Environment variables for the app's routes, over the world's own (a deployment's attachment limit, say). */
   env?: Record<string, string>;
-  /** The share store the routes publish to; a fresh memory store by default. */
-  shareStore?: ShareStore;
+  /**
+   * The share store the routes publish to; a fresh memory store by default.
+   * `null` is a deployment with none, where sharing is unavailable (`World.shareStore` is then a store nothing writes to).
+   */
+  shareStore?: ShareStore | null;
   /** The OAuth App issues expiring access tokens (8 h) with refresh tokens, instead of long-lived ones. */
   expiringTokens?: boolean;
   /** The clock GitHub and the app's server share (token expiry), in epoch milliseconds; the real one by default. */
@@ -83,7 +86,7 @@ export interface WorldOptions {
 export function createWorld({
   members = ["octo-member"],
   env: overrides = {},
-  shareStore = createMemoryShareStore(),
+  shareStore: routesShareStore = createMemoryShareStore(),
   expiringTokens = false,
   now,
 }: WorldOptions = {}): World {
@@ -113,7 +116,8 @@ export function createWorld({
     ...overrides,
   };
   const auth = authFromEnv(env, { fetch: toGitHub, now });
-  const notebookApi = notebookApiFromEnv(env, { fetch: toGitHub, now, shareStore });
+  const shareStore = routesShareStore ?? createMemoryShareStore();
+  const notebookApi = notebookApiFromEnv(env, { fetch: toGitHub, now, shareStore: routesShareStore });
   const sharedNotebooksApi = sharedNotebooksApiFromEnv(env, { fetch: toGitHub, now });
   /** Routes a request the way `app/api/` does: shared-notebook routes to their API, every other notebook route to the notebook API. */
   const api = {

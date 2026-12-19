@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createMemoryShareStore, shareStoreFromEnv, type ShareFile } from ".";
+import { createMemoryShareStore, shareStoreFromEnv, sharingAvailable, type ShareFile } from ".";
 
 const text = (path: string, body: string): ShareFile => ({
   path,
@@ -50,8 +50,21 @@ describe("choosing a store from the environment", () => {
   it("is one memory store for the whole process without a Blob token, so a dev server's routes share it", async () => {
     const first = shareStoreFromEnv({});
     const second = shareStoreFromEnv({ BLOB_READ_WRITE_TOKEN: "" });
-    await first.put("one", [text("note.json", "{}")]);
-    expect(await second.get("one", "note.json")).toEqual(text("note.json", "{}"));
-    await first.delete("one");
+    await first?.put("one", [text("note.json", "{}")]);
+    expect(await second?.get("one", "note.json")).toEqual(text("note.json", "{}"));
+    await first?.delete("one");
+  });
+
+  it("is no store at all in a production deployment without a Blob token: sharing is unavailable there, not lost on the next cold start", () => {
+    expect(shareStoreFromEnv({ NODE_ENV: "production" })).toBeNull();
+    expect(shareStoreFromEnv({ NODE_ENV: "production", BLOB_READ_WRITE_TOKEN: "" })).toBeNull();
+    expect(sharingAvailable({ NODE_ENV: "production" })).toBe(false);
+  });
+
+  it("is Vercel Blob in production with a token, and memory in a production build made for end-to-end runs", () => {
+    expect(shareStoreFromEnv({ NODE_ENV: "production", BLOB_READ_WRITE_TOKEN: "vercel_blob_rw_test" })).not.toBeNull();
+    expect(sharingAvailable({ NODE_ENV: "production", BLOB_READ_WRITE_TOKEN: "vercel_blob_rw_test" })).toBe(true);
+    expect(shareStoreFromEnv({ NODE_ENV: "production", ENABLE_DEV_ROUTES: "1" })).toBe(shareStoreFromEnv({}));
+    expect(sharingAvailable({ NODE_ENV: "development" })).toBe(true);
   });
 });

@@ -5,6 +5,7 @@ import { useCallback, useEffect, useState } from "react";
 import { DESKTOP, NoteScreen, Sidebar, SidebarProvider, TopBar, useMediaQuery, useNoteRoute, useShortcuts, useSidebar, type BackHandler, type ScreenPhase } from "@/components/shell";
 import { modifierLabel } from "@/components/shell/media";
 import { CommandPalette, usePaletteAction } from "@/components/palette";
+import { SharingAvailableProvider } from "@/components/share";
 import { TrashView } from "@/components/trash";
 import { Button } from "@/components/ui/button";
 import { FIXTURE_ACCOUNTS, type UiStateName } from "@/lib/dev-fixtures/states";
@@ -27,13 +28,16 @@ const TRASH = "\u0000trash";
  * Everything reads from the device store; sync runs in the background.
  * `devData` (development only, `lib/dev-fixtures/gate.ts`) swaps the member's
  * notebooks for a fixture state and shows the toggle that picks it.
+ * `sharing` is whether this deployment can publish share links.
  */
 export function NotesApp({
   member,
   devData = null,
+  sharing = true,
 }: {
   member: ShellMember;
   devData?: { state: UiStateName | null; shown: boolean } | null;
+  sharing?: boolean;
 }) {
   const fixture = devData?.state ?? null;
   const account = fixture ? FIXTURE_ACCOUNTS[fixture] : { id: member.id, login: member.login };
@@ -47,9 +51,11 @@ export function NotesApp({
         fixture={fixture}
         fallback={<p className="m-auto text-sm text-muted-foreground">Opening your notes…</p>}
       >
-        <SidebarProvider>
-          <Shell member={shown} />
-        </SidebarProvider>
+        <SharingAvailableProvider value={sharing}>
+          <SidebarProvider>
+            <Shell member={shown} />
+          </SidebarProvider>
+        </SharingAvailableProvider>
       </NotepadProvider>
       {devData?.shown && <DevDataToggle state={fixture} />}
     </>

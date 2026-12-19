@@ -10,7 +10,7 @@ export const dynamic = "force-dynamic";
 /** The published copy under `id`, or `null` when there is none (or the id isn't even one). */
 async function publishedNote(id: string): Promise<PublishedNote | null> {
   if (!isShareId(id)) return null;
-  const file = await shareStoreFromEnv().get(id, SHARE_NOTE_FILE);
+  const file = await shareStoreFromEnv()?.get(id, SHARE_NOTE_FILE);
   if (!file) return null;
   try {
     return JSON.parse(new TextDecoder().decode(file.bytes)) as PublishedNote;

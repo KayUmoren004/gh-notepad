@@ -113,8 +113,9 @@ export function createShareLinks(store: DeviceStore, remote: Remote): ShareLinks
           await remote.publishShare(ref, record.path);
           ids.delete(id);
         } catch (error) {
-          // The member stopped sharing while this sync was on its way: the link stays down, and that is done.
-          if (error instanceof RemoteError && error.code === "revoked") ids.delete(id);
+          // The member stopped sharing while this sync was on its way (the link stays down), or this deployment
+          // can't publish share links at all (the share dialog says so): either way, nothing is left to do.
+          if (error instanceof RemoteError && (error.code === "revoked" || error.code === "sharing_unavailable")) ids.delete(id);
           else failure ??= error;
         }
       }

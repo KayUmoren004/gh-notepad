@@ -22,6 +22,20 @@ const revoke = (world: World, id: string, as?: Device, headers?: Record<string, 
   world.callApi(`${notebook}/share`, { method: "DELETE", as, headers, body: { id } });
 
 describe("the share routes", () => {
+  it("say sharing is unavailable on a deployment without a share store, and have nothing to take down there", async () => {
+    const world = createWorld({ shareStore: null });
+    const laptop = await world.signIn(member);
+    const share = newShareId();
+    await sharedNote(world, laptop, "Trip", share);
+    // The note synced, and sync doesn't keep retrying a publish that can't happen here.
+    expect(laptop.engine.getStatus().state).toBe("idle");
+
+    const published = await publish(world, "Trip.md", laptop);
+    expect(published.status).toBe(503);
+    expect(await published.json()).toMatchObject({ error: "sharing_unavailable" });
+    expect((await revoke(world, share, laptop)).status).toBe(200);
+  });
+
   it("refuse to publish or revoke without a session, before asking GitHub anything", async () => {
     const world = createWorld();
     await (await world.signIn(member)).sync();

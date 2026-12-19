@@ -7,3 +7,4 @@
  */
 export { ShareButton } from "./share-button";
 export { ShareDialog, type ShareDialogProps } from "./share-dialog";
+export { SharingAvailableProvider, useSharingAvailable } from "./sharing-available";

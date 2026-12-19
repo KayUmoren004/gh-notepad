@@ -12,7 +12,7 @@ export async function GET(_request: NextRequest, context: RouteContext<"/s/[id]/
   const { id, file } = await context.params;
   const path = file.join("/");
   if (!isShareId(id) || !isAttachmentPath(path)) return new Response(null, { status: 404 });
-  const stored = await shareStoreFromEnv().get(id, path);
+  const stored = await shareStoreFromEnv()?.get(id, path);
   if (!stored) return new Response(null, { status: 404 });
   return new Response(new Uint8Array(stored.bytes), {
     headers: {

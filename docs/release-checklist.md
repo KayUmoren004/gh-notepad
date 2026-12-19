@@ -33,7 +33,7 @@ Keep the existing OAuth App (github.com → Settings → Developer settings → 
   | `NEXT_PUBLIC_ATTACHMENT_LIMIT_BYTES` | Optional; leave unset for 4 MB | yes |
 
 - [ ] **Unset in production**: `GITHUB_API_BASE_URL`, `GITHUB_OAUTH_BASE_URL`, `ENABLE_DEV_ROUTES`. They exist for tests only.
-- [ ] **Blob store**: share links publish their copies as *private* blobs (`access: "private"` in `lib/share-store/blob.ts`). If the v1 store doesn't accept private blobs, create a store that does and use its token; the share-link step of the smoke test shows whether it works. Without the token, share links live in one server instance's memory and break.
+- [ ] **Blob store**: share links publish their copies as *private* blobs (`access: "private"` in `lib/share-store/blob.ts`). If the v1 store doesn't accept private blobs, create a store that does and use its token; the share-link step of the smoke test shows whether it works. Without the token, sharing is unavailable in production: the share dialog says so and no links are made.
 - [ ] **Keep v1's Blob images.** v1 notes link to public Blob URLs, and the v1 migration keeps those links as they are, so deleting the old images breaks them in migrated notes.
 - [ ] `NEXT_PUBLIC_*` values are baked in at build time: redeploy after changing them.
 

@@ -8,6 +8,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from "@/components/ui/input";
 import { RemoteError } from "@/lib/remote";
 import { newShareId, sharePath } from "@/lib/share";
+import { useSharingAvailable } from "./sharing-available";
 
 /** How long the copy button says "Copied". */
 const COPIED_MS = 1_500;
@@ -36,6 +37,7 @@ export function ShareDialog({ noteId, open, onOpenChange }: ShareDialogProps) {
   const { store, engine, remote } = useNotepad();
   const note = useNote(noteId);
   const sync = useSyncStatus();
+  const available = useSharingAvailable();
   const [phase, setPhase] = useState<Phase>("idle");
   const [problem, setProblem] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
@@ -147,6 +149,13 @@ export function ShareDialog({ noteId, open, onOpenChange }: ShareDialogProps) {
           <p className="text-sm text-muted-foreground">{phase === "creating" ? "Creating the link…" : "Not shared"}</p>
         )}
 
+        {!available && (
+          <p role="note" className="text-sm text-muted-foreground">
+            Sharing isn&apos;t available on this deployment: it needs Vercel Blob storage, which the owner hasn&apos;t set up.
+            {shared && " This note's link doesn't work here; stopping sharing removes it from the note."}
+          </p>
+        )}
+
         {problem && (
           <p role="alert" className="text-sm text-destructive">
             {problem}
@@ -155,7 +164,7 @@ export function ShareDialog({ noteId, open, onOpenChange }: ShareDialogProps) {
 
         <DialogFooter>
           {!shared ? (
-            <Button onClick={create} disabled={phase === "creating"}>
+            <Button onClick={create} disabled={phase === "creating" || !available}>
               {phase === "creating" ? "Creating link…" : "Create link"}
             </Button>
           ) : phase === "confirming" ? (

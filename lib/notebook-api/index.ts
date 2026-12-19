@@ -69,21 +69,29 @@ export interface NotebookApiOptions {
   github: GitHubGateway;
   /** The largest attachment the route stores; the deployment's limit (`attachmentLimitBytes`) by default. */
   attachmentLimitBytes?: number;
-  /** Where share links' published copies go; the store the environment calls for by default. */
-  shareStore?: ShareStore;
+  /**
+   * Where share links' published copies go; the store the environment calls
+   * for by default. `null` when the deployment has none: publishing answers
+   * 503 `sharing_unavailable`.
+   */
+  shareStore?: ShareStore | null;
 }
+
+/** Why a deployment can't publish share links, for the member. */
+const SHARING_UNAVAILABLE = "Sharing isn't set up on this deployment: it needs Vercel Blob storage (BLOB_READ_WRITE_TOKEN)";
 
 /** The notebook routes configured from the environment, like `authFromEnv`. */
 export function notebookApiFromEnv(
   env: Record<string, string | undefined> = process.env,
-  dependencies: { fetch?: typeof fetch; now?: () => number; shareStore?: ShareStore } = {},
+  /** `shareStore`: `null` for a deployment without one; left out, the one the environment calls for. */
+  dependencies: { fetch?: typeof fetch; now?: () => number; shareStore?: ShareStore | null } = {},
 ): NotebookApi {
   return createNotebookApi({
     appUrl: new URL(env.NEXT_PUBLIC_APP_URL ?? ""),
     activeSession: authFromEnv(env, dependencies).activeSession,
     github: gatewayFromEnv(env, dependencies),
     attachmentLimitBytes: attachmentLimitBytes(env),
-    shareStore: dependencies.shareStore ?? shareStoreFromEnv(env),
+    shareStore: dependencies.shareStore === undefined ? shareStoreFromEnv(env) : dependencies.shareStore,
   });
 }
 
@@ -282,6 +290,7 @@ export function createNotebookApi({
       const notebook = await branchOf(member, owner, repo, body.branch);
       const path = typeof body.path === "string" ? body.path : "";
       if (!isSafePath(path) || !isNotePath(path)) throw invalid("Not a note");
+      if (!shareStore) throw new ApiFailure(503, "sharing_unavailable", SHARING_UNAVAILABLE);
       const outcome = await inShareStore(() => publishShare({ gitHub, notebook, path, store: shareStore }));
       if (outcome.status === "no-such-note") throw new ApiFailure(404, "not_found", "The notebook has no such note");
       if (outcome.status === "not-shared") throw invalid("The note isn't shared");
@@ -297,6 +306,8 @@ export function createNotebookApi({
       const id = typeof body.id === "string" ? body.id : "";
       if (!isShareId(id)) throw invalid("Invalid share id");
       const forGood = body.forGood === true;
+      // Without a share store nothing was ever published here: there is nothing to take down.
+      if (!shareStore) return reply({ id } satisfies RevokeShareResponse);
       const outcome = await inShareStore(() => revokeShare({ notebook, id, store: shareStore, forGood }));
       if (outcome.status === "taken") throw new ApiFailure(403, "forbidden", "That share link belongs to another notebook");
       const revoked: RevokeShareResponse = { id };

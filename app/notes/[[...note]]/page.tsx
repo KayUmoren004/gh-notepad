@@ -3,6 +3,7 @@ import { notFound, redirect } from "next/navigation";
 import { NotesApp } from "@/components/notes/notes-app";
 import { getSignedInMember } from "@/lib/auth";
 import { devDataToggle } from "@/lib/dev-fixtures/gate";
+import { sharingAvailable } from "@/lib/share-store";
 
 export const metadata: Metadata = { title: "Notes" };
 
@@ -21,7 +22,11 @@ export default async function NotesPage({ params }: PageProps<"/notes/[[...note]
 
   return (
     <div data-app-shell className="flex h-dvh overflow-hidden px-safe">
-      <NotesApp member={{ id: member.id, login: member.login, avatarUrl: member.avatarUrl }} devData={devData} />
+      <NotesApp
+        member={{ id: member.id, login: member.login, avatarUrl: member.avatarUrl }}
+        devData={devData}
+        sharing={sharingAvailable()}
+      />
     </div>
   );
 }
