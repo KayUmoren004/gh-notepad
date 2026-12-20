@@ -36,11 +36,11 @@ import type { PushedNote } from "./batches";
  * - A share id that belongs to another notebook (a note copied in from it
  *   outside the app) is that notebook's to publish and take down: it is left
  *   alone here.
- * - Waiting republishes, second take-downs and stops live in memory: a
- *   reload forgets them. A note restored (or a pull-queued republish) whose
- *   sync failed before the reload stays down until the note next changes and
- *   syncs; a second take-down forgotten leaves only the first; a stop
- *   forgotten leaves the link taken down, never served.
+ * - Waiting republishes, second take-downs and stops live in memory, so a
+ *   reload forgets them. What that costs: a republish forgotten leaves the
+ *   link down (or out of date) until the note next changes and syncs. A
+ *   second take-down forgotten leaves only the first. A stop forgotten leaves
+ *   the link taken down, never served.
  */
 export interface ShareLinks {
   /**
