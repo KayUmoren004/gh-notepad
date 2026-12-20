@@ -279,6 +279,20 @@ export function addRepo(state: FakeState, seed: RepoSeed): FakeRepo {
   return repo;
 }
 
+/**
+ * Renames a repository, as its owner does in its settings on github.com: its
+ * id, history and collaborators stay, and open invitations follow it. The old
+ * name answers 404 afterwards (GitHub redirects it; the app never relies on that).
+ */
+export function renameRepo(state: FakeState, repo: FakeRepo, name: string): FakeRepo {
+  const before = repoKey(repo);
+  state.repos.delete(before);
+  repo.name = name;
+  state.repos.set(repoKey(repo), repo);
+  for (const invitation of state.invitations.values()) if (invitation.repo === before) invitation.repo = repoKey(repo);
+  return repo;
+}
+
 /** The commit a branch points at, or `undefined` for an empty repository or unknown branch. */
 export function branchHead(repo: FakeRepo, branch = repo.defaultBranch): string | undefined {
   return repo.refs.get(`heads/${branch}`);

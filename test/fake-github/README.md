@@ -6,8 +6,9 @@ An in-memory GitHub for tests: the subset of github.com OAuth and the REST API t
 
 | File | What it holds |
 | --- | --- |
-| `index.ts` | Public in-process API: `createFakeGitHub()` and its types. |
+| `index.ts` | Public in-process API: `createFakeGitHub()` and its types, and `SHARED_NOTEBOOK`. |
 | `fake-github.ts` | Composes state and routes; seeding and inspection methods; the `routes` list. |
+| `seeds.ts` | Seeds shared by tests: `SHARED_NOTEBOOK`, what makes a seeded repository a shared notebook as the app creates it. |
 | `state.ts` | The in-memory world (users, OAuth apps, codes, tokens, repositories, the request log) and the functions that change it. |
 | `git.ts` | Git's object model: blobs, trees and commits under the SHA-1 git itself computes, tree building and flattening, ancestry. |
 | `router.ts` | `FakeRoute`, path matching, and response helpers (`json`, `apiError`, `html`). |
@@ -40,6 +41,7 @@ Notebooks and Git data:
 - `addRepo({ owner, name, private?, description?, files?, topics?, collaborators? })` seeds a repository (private by default) with an initial commit holding `files`, or empty without them; its `collaborators` have already accepted. Spread `SHARED_NOTEBOOK` (`seeds.ts`, also exported from `index.ts`) into the seed for a shared notebook as the app creates it: its topic and description.
 - `commitFiles(owner, name, { message, files, date? })` plays an edit made outside the app (on github.com, another editor): one commit on the default branch, where a `null` content deletes the path; `date` (ISO 8601) backdates it, to seed a note's history across editing sessions.
 - `files(owner, name)` reads every file on the default branch as text, and `fileBytes(owner, name, path)` one file as bytes (an attachment); `commits(owner, name)` lists its history, newest first, with the paths each commit `added`, `modified` or `removed`; `repo(owner, name)` returns the repository record.
+- `renameRepo(owner, name, newName)` plays the owner renaming a repository on github.com: its id, history and collaborators stay, and the old name answers 404 (GitHub would redirect it; the app never relies on that).
 - `invite(owner, name, invitee)` plays the owner inviting someone to collaborate; `collaborators(owner, name)` and `invitations(owner, name)` show who has access and who is still invited.
 - `requests()` lists every GitHub request answered (`{ method, path, status }`, control routes aside), e.g. to show an unchanged notebook costs one `304`, or that a route refused a bad name before asking GitHub.
 - `issueAccessToken(login)` hands out a token without the OAuth dance, for tests that call the REST API directly; `revokeAccessTokens(login)` plays the member revoking the app on github.com, after which every REST request with one of their tokens answers 401 `Bad credentials`.

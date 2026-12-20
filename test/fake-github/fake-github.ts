@@ -13,6 +13,7 @@ import {
   addUser,
   authenticate,
   commitFiles,
+  renameRepo,
   commitLog,
   createState,
   findRepo,
@@ -85,6 +86,8 @@ export interface FakeGitHub {
   addRepo: (repo: RepoSeed) => FakeRepo;
   /** The repository `owner/name`, or `undefined`. */
   repo: (owner: string, name: string) => FakeRepo | undefined;
+  /** Plays the owner renaming `owner/name` to `owner/newName` on github.com: same repository id, history and collaborators. */
+  renameRepo: (owner: string, name: string, newName: string) => FakeRepo;
   /**
    * Plays an edit made outside the app (on github.com, or pushed from another
    * editor): commits `files` to the default branch, where `null` deletes a
@@ -129,6 +132,7 @@ export function createFakeGitHub(options: FakeGitHubOptions = {}): FakeGitHub {
     revokeAccessTokens: (login) => revokeAccessTokens(state, login),
     addRepo: (repo) => addRepo(state, repo),
     repo: (owner, name) => findRepo(state, owner, name),
+    renameRepo: (owner, name, newName) => renameRepo(state, requireRepo(state, owner, name), newName),
     commitFiles: (owner, name, change) => commitFiles(state, requireRepo(state, owner, name), change),
     files: (owner, name) => readFiles(requireRepo(state, owner, name)),
     fileBytes: (owner, name, path) => readFileBytes(requireRepo(state, owner, name), path),

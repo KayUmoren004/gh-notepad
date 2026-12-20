@@ -319,6 +319,20 @@ describe("fake GitHub: repositories", () => {
     expect(ref.status).toBe(409);
     expect(await ref.json()).toMatchObject({ message: "Git Repository is empty." });
   });
+
+  it("renames a repository, keeping its id and history; the old name is gone", async () => {
+    const github = createFakeGitHub();
+    github.addRepo({ owner: "octo-member", name: "trips", files: { "Plan.md": "Plan\n" } });
+    const api = apiAs(github, "octo-member");
+    const { id } = (await (await api("/repos/octo-member/trips")).json()) as { id: number };
+
+    github.renameRepo("octo-member", "trips", "journeys");
+
+    const renamed = await api("/repos/octo-member/journeys");
+    expect(await renamed.json()).toMatchObject({ id, name: "journeys", full_name: "octo-member/journeys" });
+    expect((await api("/repos/octo-member/trips")).status).toBe(404);
+    expect(github.files("octo-member", "journeys")).toEqual({ "Plan.md": "Plan\n" });
+  });
 });
 
 describe("fake GitHub: Git Data API", () => {
