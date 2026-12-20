@@ -15,10 +15,17 @@
  *   it on a right click or the row's "…".
  * - Motion: tap-initiated pushes and the sidebar's collapse use the motion
  *   tokens; keyboard actions (`useShortcuts`) never animate.
+ *
+ * Extra entry file: `@/components/shell/media` (media queries, `matchesMedia`,
+ * `newNoteShortcutLabel`), for the two callers that can't take this barrel.
+ * The command palette, because the shell imports the palette (a cycle); and
+ * the rich text editor's format bars, which would otherwise pull the sidebar
+ * and the notepad provider into every chunk the editor is in (the
+ * `/dev/rich-text` harness has neither).
  */
 export { Breadcrumb } from "./breadcrumb";
 export { NewFolderAction, NewFolderDialog, type FolderPlace, type NewFolderDialogProps } from "./folder-dialogs";
-export { DESKTOP, useMediaQuery } from "./media";
+export { COARSE_POINTER, DESKTOP, FINE_POINTER, matchesMedia, newNoteShortcutLabel, useMediaQuery } from "./media";
 export { MoveToSheet, type MoveToSheetProps } from "./move-to-sheet";
 export { noteIdOfPath, pathOfNote, TRASH_PATH, useNoteRoute, type NoteRoute } from "./note-route";
 export { durationMs, usePresence, type DurationToken } from "./presence";

@@ -2,8 +2,7 @@
 
 import { Trash2 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
-import { DESKTOP, NoteScreen, Sidebar, SidebarProvider, TopBar, useMediaQuery, useNoteRoute, useShortcuts, useSidebar, type BackHandler, type ScreenPhase } from "@/components/shell";
-import { newNoteShortcutLabel } from "@/components/shell/media";
+import { DESKTOP, newNoteShortcutLabel, NoteScreen, Sidebar, SidebarProvider, TopBar, useMediaQuery, useNoteRoute, useShortcuts, useSidebar, type BackHandler, type ScreenPhase } from "@/components/shell";
 import { CommandPalette, usePaletteAction } from "@/components/palette";
 import { SharingAvailableProvider } from "@/components/share";
 import { TrashView } from "@/components/trash";
