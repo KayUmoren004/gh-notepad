@@ -148,8 +148,9 @@ test("stopping sharing a note that carries another notebook's link says the link
   await dialog.getByRole("button", { name: "Stop sharing" }).click();
 
   await expect(dialog.getByText("Not shared")).toBeVisible();
-  await expect(dialog.getByRole("alert")).toContainText("belongs to another notebook");
-  await expect(dialog.getByRole("alert")).toContainText(share);
+  await expect(dialog.getByRole("alert")).toHaveText(
+    `The share link is still up: it belongs to another notebook, whose members can stop sharing it. Its share id, ${share}, was removed from this note.`,
+  );
   const visitor = await browser.newContext();
   expect((await visitor.request.get(new URL(`/s/${share}`, page.url()).toString())).status()).toBe(200);
   await visitor.close();
