@@ -130,13 +130,53 @@ test("keys typed the moment the palette opens go into the query, not the note", 
     const requestFrame = window.requestAnimationFrame.bind(window);
     window.requestAnimationFrame = (callback) => requestFrame(() => setTimeout(() => callback(performance.now()), 500));
   });
+  // A first key the note's editor would act on (Enter, which splits the paragraph) changes nothing; the characters
+  // after it make the query.
   await page.keyboard.press("ControlOrMeta+k");
+  await page.keyboard.press("Enter");
   await page.keyboard.type("travel");
   await expect(queryOf(page)).toHaveValue("travel");
   await expect(paletteOf(page).getByRole("option", { name: /Lodge/ })).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(paletteOf(page)).toBeHidden();
   await expect(text).toHaveText("Lasts longest outdoors.");
+  await expect(text.locator("p")).toHaveCount(1);
+  // Focus goes back to the note, where it was.
+  await expect(text).toBeFocused();
+});
+
+test("keys typed the moment a dialog opens from the palette go into its field, not the note", async ({ page, signInAs, fakeGitHub, isMobile }, testInfo) => {
+  test.skip(isMobile, "phones have no modifier keys to speak of");
+  const login = searchMembers[testInfo.project.name].dialogTypeAhead;
+  await seedNotes(fakeGitHub, login);
+  await openNotebook(page, signInAs, login, "Groceries");
+  await page.goto(`/notes/${ids.cedar}`);
+  const text = page.getByRole("textbox", { name: "Note text" });
+  await expect(text).toHaveText("Lasts longest outdoors.");
+  // Dialogs focus their field on the next animation frame. Hold that frame back, as a busy device does, so every
+  // key below is typed before it comes.
+  await page.evaluate(() => {
+    const requestFrame = window.requestAnimationFrame.bind(window);
+    window.requestAnimationFrame = (callback) => requestFrame(() => setTimeout(() => callback(performance.now()), 500));
+  });
+
+  for (const { action, field } of [
+    { action: "New folder", field: "Folder name" },
+    { action: "New shared notebook", field: "Notebook name" },
+  ]) {
+    await text.click();
+    await page.keyboard.press("ControlOrMeta+k");
+    await page.keyboard.type(action);
+    await expect(paletteOf(page).getByRole("option", { name: action, exact: true })).toHaveAttribute("aria-selected", "true");
+    await page.keyboard.press("Enter");
+    await page.keyboard.type("Seeds");
+    const dialog = page.getByRole("dialog", { name: action });
+    await expect(dialog.getByRole("textbox", { name: field })).toHaveValue("Seeds");
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeHidden();
+    await expect(text).toHaveText("Lasts longest outdoors.");
+    await expect(text).toBeFocused();
+  }
 });
 
 test("a query that names an action runs it, and one that matches nothing says so", async ({

@@ -6,6 +6,7 @@ import * as React from "react";
 
 import { Button } from "@/components/ui/button";
 import { trackInputModality } from "@/components/ui/input-modality";
+import { claimTypeAhead, initialTextField } from "@/components/ui/type-ahead";
 import { cn } from "@/lib/utils";
 
 /*
@@ -13,6 +14,8 @@ import { cn } from "@/lib/utils";
  * keep their origin at the centre), fading and scaling in over the motion
  * tokens' durations, a fade alone under reduced motion. Opened or closed
  * from the keyboard (the command palette included), it appears and goes at once.
+ * A dialog that opens on a text field keeps the keys typed before focus gets
+ * there for that field (`claimTypeAhead`).
  */
 trackInputModality();
 
@@ -51,10 +54,20 @@ function DialogContent({
   showCloseButton = true,
   ...props
 }: DialogPrimitive.Popup.Props & { showCloseButton?: boolean }) {
+  // Only where Base UI picks the initial focus: the first focusable element, which this looks for too.
+  const ownFocus = props.initialFocus !== undefined;
+  const typeAhead = React.useCallback(
+    (popup: HTMLDivElement | null) => {
+      const field = popup && !ownFocus ? initialTextField(popup) : null;
+      if (popup && field) return claimTypeAhead(field, popup);
+    },
+    [ownFocus],
+  );
   return (
     <DialogPortal>
       <DialogOverlay />
       <DialogPrimitive.Popup
+        ref={typeAhead}
         data-slot="dialog-content"
         className={cn(
           "fixed top-1/2 left-1/2 z-50 flex w-[calc(100%-2rem)] max-w-sm -translate-x-1/2 -translate-y-1/2 flex-col gap-4 rounded-xl bg-background p-4 ring-1 ring-foreground/10 outline-none",

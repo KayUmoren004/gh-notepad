@@ -53,11 +53,22 @@ export const tagMembers: Record<string, { field: string; filter: string; layout:
 /**
  * Allowed members whose personal notebooks the search specs seed, one set per
  * Playwright project: `notes` a few notes with words to find, `big` over a
- * thousand notes to type against, `typeAhead` a note typed at as the palette opens.
+ * thousand notes to type against, `typeAhead` a note typed at as the palette opens,
+ * `dialogTypeAhead` a note typed at as a dialog opens from the palette.
  */
-export const searchMembers: Record<string, { notes: string; big: string; typeAhead: string }> = {
-  desktop: { notes: "octo-search-desktop", big: "octo-search-big-desktop", typeAhead: "octo-search-typeahead-desktop" },
-  phone: { notes: "octo-search-phone", big: "octo-search-big-phone", typeAhead: "octo-search-typeahead-phone" },
+export const searchMembers: Record<string, { notes: string; big: string; typeAhead: string; dialogTypeAhead: string }> = {
+  desktop: {
+    notes: "octo-search-desktop",
+    big: "octo-search-big-desktop",
+    typeAhead: "octo-search-typeahead-desktop",
+    dialogTypeAhead: "octo-search-dialog-typeahead-desktop",
+  },
+  phone: {
+    notes: "octo-search-phone",
+    big: "octo-search-big-phone",
+    typeAhead: "octo-search-typeahead-phone",
+    dialogTypeAhead: "octo-search-dialog-typeahead-phone",
+  },
 };
 
 /**
@@ -157,7 +168,7 @@ export const appEnv = {
     ...Object.values(v1Members),
     ...Object.values(shellMembers).flatMap(({ tree, big }) => [tree, big]),
     ...Object.values(tagMembers).flatMap(({ field, filter, layout }) => [field, filter, layout]),
-    ...Object.values(searchMembers).flatMap(({ notes, big, typeAhead }) => [notes, big, typeAhead]),
+    ...Object.values(searchMembers).flatMap(({ notes, big, typeAhead, dialogTypeAhead }) => [notes, big, typeAhead, dialogTypeAhead]),
     ...Object.values(folderMembers),
     ...Object.values(signOutMembers).flatMap(({ first, second }) => [first, second]),
     ...Object.values(titleMembers),

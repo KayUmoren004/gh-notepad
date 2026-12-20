@@ -6,6 +6,7 @@ import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useR
 import { useDeviceState, useNotepad } from "@/components/notes/notepad-provider";
 import { newNoteShortcutLabel } from "@/components/shell/media";
 import { Button } from "@/components/ui/button";
+import { claimTypeAhead } from "@/components/ui/type-ahead";
 import { recentNotes } from "@/lib/notebook-tree";
 import { createNoteIndex, notePath, shortPath, type NoteIndex, type SearchResult, type Segment } from "@/lib/search";
 import { cn } from "@/lib/utils";
@@ -151,23 +152,11 @@ function Palette({
   const activeItem = activeIndex === -1 ? null : items[activeIndex];
   const activeId = activeItem ? `${listId}-${activeItem.key}` : undefined;
 
-  // Keys typed right after ⌘K belong to the query. The dialog moves focus to the input a frame after it
-  // mounts, and until then keystrokes would land where focus was: lost on the page, or typed into the
-  // note. So from mount until the input has focus, a key pulls focus to it first; the key's character
-  // follows focus. Focus itself isn't moved at mount, so the dialog still records where to return it.
+  // Keys typed right after ⌘K belong to the query, not the note behind (`claimTypeAhead`).
   useLayoutEffect(() => {
     const field = input.current;
-    if (!field || document.activeElement === field) return;
-    const claim = () => {
-      if (document.activeElement !== field) field.focus({ preventScroll: true });
-    };
-    const release = () => {
-      window.removeEventListener("keydown", claim, true);
-      field.removeEventListener("focus", release);
-    };
-    window.addEventListener("keydown", claim, true);
-    field.addEventListener("focus", release);
-    return release;
+    const popup = field?.closest<HTMLElement>("[role=dialog]");
+    if (field && popup) return claimTypeAhead(field, popup);
   }, [input]);
 
   // The active row stays in view as the arrow keys move it: at once, with no smooth scrolling.
