@@ -43,6 +43,14 @@ import type { PushedNote } from "./batches";
  *   forgotten leaves the link taken down, never served.
  */
 export interface ShareLinks {
+  /**
+   * Stops sharing the note `noteId`: its link for good first, then the share
+   * id leaves the note (the next push removes it from the file). A link that
+   * isn't this notebook's (a note copied in from another notebook) has
+   * nothing of this notebook's to stop: the id just leaves the note. Throws,
+   * leaving the note as it was, if the link couldn't be stopped.
+   */
+  stop: (noteId: string) => Promise<void>;
   /** Notes a commit just landed; the next `afterPush` republishes the shared ones, or takes a trashed one's link down again. */
   landed: (notebook: string, notes: readonly PushedNote[]) => void;
   /** Notes a pull just brought changed from the notebook (`records` as they were before it); the shared ones are republished by the next `afterPush`. */
@@ -193,6 +201,15 @@ export function createShareLinks(store: DeviceStore, remote: Remote): ShareLinks
   }
 
   return {
+    stop: async (noteId) => {
+      const note = store.note(noteId);
+      if (!note?.share) return;
+      const ref = store.notebookRef(note.notebook);
+      if (!ref) throw new Error("This notebook hasn't synced yet");
+      await takeDown(ref, note.share, true);
+      store.setShare(noteId, null);
+    },
+
     landed: (notebook, notes) => {
       for (const note of notes) {
         const share = shareOf(note.text);

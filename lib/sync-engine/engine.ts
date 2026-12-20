@@ -84,6 +84,14 @@ export interface SyncEngine {
   /** `sync()` for triggers that don't wait: switching notes, focus, reconnecting. */
   requestSync: () => void;
   /**
+   * Stops sharing a note, for the share dialog: its link stops for good, then
+   * the share id leaves the note (an edit, synced like any other). Rejects, changing nothing, if
+   * the link couldn't be stopped. A link that belongs to another notebook (a
+   * note copied in from it) is left to that notebook; the id still leaves
+   * this note.
+   */
+  stopSharing: (noteId: string) => Promise<void>;
+  /**
    * Asks GitHub which notebooks the member can open before syncing, instead of
    * waiting for the periodic look: after creating one or accepting an
    * invitation. Resolves like `sync()`.
@@ -463,6 +471,7 @@ export function createSyncEngine({
     },
     sync,
     requestSync,
+    stopSharing: (noteId) => shares.stop(noteId),
     refreshNotebooks: () => {
       listDue = true;
       return sync();

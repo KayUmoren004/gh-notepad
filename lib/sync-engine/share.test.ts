@@ -170,6 +170,25 @@ describe("share links in sync", () => {
     expect(file).not.toContain("share");
   });
 
+  it("stops sharing a note that carries another notebook's share id: the field goes, their link stays", async () => {
+    const other = "octo-other";
+    const world = createWorld({ members: [member, other] });
+    const theirs = await world.signIn(other);
+    const { share } = await publishedFrom(theirs, "Theirs");
+    // The member's notebook gets a note carrying the same id (copied in outside the app).
+    const laptop = await world.signIn(member);
+    await laptop.sync();
+    world.github.commitFiles(member, notebook, { message: "Copy", files: { "Copied.md": `---\nshare: ${share}\n---\nCopied\n` } });
+    await laptop.sync();
+    const id = [...laptop.store.getState().notes.values()].find((note) => note.share === share)?.id ?? "";
+
+    await stopSharing(laptop, id);
+    expect(laptop.store.note(id)).toMatchObject({ share: null });
+    await laptop.sync();
+    expect(readNote(world.github.files(member, notebook)["Copied.md"]).share).toBeNull();
+    expect(await publishedNote(world, share)).toMatchObject({ title: "Theirs" });
+  });
+
   it("shares a note again after sharing stopped, under a new link", async () => {
     const world = createWorld();
     const laptop = await world.signIn(member);
@@ -211,14 +230,8 @@ async function publishedFrom(device: Device, title: string): Promise<{ id: strin
   return { id, share };
 }
 
-/** Stops sharing a note as the share dialog does: the link for good first, then the share id leaves the note. */
-async function stopSharing(device: Device, id: string) {
-  const note = device.store.note(id);
-  const ref = note && device.store.notebookRef(note.notebook);
-  if (!note?.share || !ref) throw new Error("The note isn't shared, or its notebook hasn't synced");
-  await device.remote.takeDownShare(ref, note.share, { forGood: true });
-  device.store.setShare(id, null);
-}
+/** Stops sharing a note as the share dialog does. */
+const stopSharing = (device: Device, id: string) => device.engine.stopSharing(id);
 
 describe("stopping sharing while a sync republishes", () => {
   // The republish reads the note (still carrying the share id) and then each attachment it shows; the member stops

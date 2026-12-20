@@ -34,7 +34,7 @@ function shareProblem(error: unknown, fallback: string): string {
  * link is shown; stopping deletes the copy first, then the id.
  */
 export function ShareDialog({ noteId, open, onOpenChange }: ShareDialogProps) {
-  const { store, engine, remote } = useNotepad();
+  const { store, engine } = useNotepad();
   const note = useNote(noteId);
   const sync = useSyncStatus();
   const available = useSharingAvailable();
@@ -96,10 +96,7 @@ export function ShareDialog({ noteId, open, onOpenChange }: ShareDialogProps) {
     setProblem(null);
     setPhase("stopping");
     try {
-      const location = store.notebookRef(note.notebook);
-      if (!location) throw new Error("This notebook hasn't synced yet");
-      await remote.takeDownShare(location, note.share, { forGood: true });
-      store.setShare(noteId, null);
+      await engine.stopSharing(noteId);
       engine.requestSync();
     } catch (error) {
       setProblem(`Couldn't stop sharing: ${shareProblem(error, "try again")}`);
