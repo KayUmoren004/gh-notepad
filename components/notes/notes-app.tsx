@@ -7,15 +7,21 @@ import { CommandPalette, usePaletteAction } from "@/components/palette";
 import { SharingAvailableProvider } from "@/components/share";
 import { TrashView } from "@/components/trash";
 import { Button } from "@/components/ui/button";
-import type { Member } from "@/lib/auth";
 import { FIXTURE_ACCOUNTS, type UiStateName } from "@/lib/dev-fixtures/states";
 import { cn } from "@/lib/utils";
 import { DevDataToggle } from "./dev-data-toggle";
 import { NoteEditor } from "./note-editor";
 import { NotepadProvider, useNote, useNotepad, useSyncStatus } from "./notepad-provider";
 
-/** The signed-in member as the shell shows them. */
-export type ShellMember = Pick<Member, "id" | "login" | "avatarUrl">;
+/**
+ * The signed-in member as the shell shows them: the profile fields of `Member`
+ * (`@/lib/auth`), restated because that module is server-only.
+ */
+export interface ShellMember {
+  id: number;
+  login: string;
+  avatarUrl: string;
+}
 
 /** What the note screen shows: a note, or the Trash. */
 type Screen = { kind: "note"; id: string } | { kind: "trash" };
