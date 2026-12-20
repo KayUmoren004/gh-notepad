@@ -1,6 +1,6 @@
 import type { DeviceStore, PullChange, SyncRecord } from "@/lib/device-store";
 import { isTrashPath, readNote } from "@/lib/notebook-format";
-import { RemoteError, type NotebookRef, type Remote } from "@/lib/remote";
+import { RemoteError, type ApiErrorCode, type NotebookRef, type Remote } from "@/lib/remote";
 import type { PushedNote } from "./batches";
 
 /**
@@ -54,6 +54,10 @@ export interface ShareLinks {
   ) => Promise<boolean>;
 }
 
+/** Whether `error` is the route answering with one of `codes`. */
+const failedWith = (error: unknown, ...codes: ApiErrorCode[]) =>
+  error instanceof RemoteError && codes.some((code) => code === error.code);
+
 const shareOf = (text: string | undefined) => (text === undefined ? null : readNote(text).share);
 
 /** Share ids the notes outside the Trash still carry, once a change is made: their links stay up. */
@@ -88,7 +92,7 @@ export function createShareLinks(store: DeviceStore, remote: Remote): ShareLinks
       try {
         await remote.revokeShare(ref, share, { forGood: forGood.has(share) });
       } catch (error) {
-        if (error instanceof RemoteError && error.code === "forbidden") continue;
+        if (failedWith(error, "forbidden")) continue;
         throw error;
       }
     }
@@ -165,7 +169,7 @@ export function createShareLinks(store: DeviceStore, remote: Remote): ShareLinks
         } catch (error) {
           // The member stopped sharing while this sync was on its way (the link stays down), or this deployment
           // can't publish share links at all (the share dialog says so): either way, nothing is left to do.
-          if (error instanceof RemoteError && (error.code === "revoked" || error.code === "sharing_unavailable")) ids.delete(id);
+          if (failedWith(error, "revoked", "sharing_unavailable")) ids.delete(id);
           else failure ??= error;
         }
       }

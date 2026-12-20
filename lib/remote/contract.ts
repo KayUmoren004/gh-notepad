@@ -122,7 +122,11 @@ export type ApiErrorCode =
   | "branch_moved"
   | "rate_limited"
   | "github_unavailable"
-  | "share_store_unavailable";
+  | "share_store_unavailable"
+  /** This deployment has no share store: share links can't be published here at all. */
+  | "sharing_unavailable"
+  /** The member stopped sharing under that share id: it is never published again. */
+  | "revoked";
 
 export interface ApiErrorBody {
   error: ApiErrorCode;
