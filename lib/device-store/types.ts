@@ -219,7 +219,7 @@ export interface SyncLedger {
   /** Records that a commit added these attachments to the notebook. The device keeps its copies for showing them offline. */
   applyAttachmentPush: (notebook: string, paths: readonly string[]) => void;
 
-  /** Conflict notices kept on the device until dismissed, oldest first; the same array until they change. */
+  /** Conflict notices kept on the device until dismissed, oldest first, for copies outside the Trash; the same array until they change. */
   conflicts: () => readonly Conflict[];
   /** Keeps notices for conflicts a pull just found. */
   addConflicts: (conflicts: readonly Conflict[]) => void;

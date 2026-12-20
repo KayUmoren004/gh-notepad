@@ -93,8 +93,21 @@ export function createDeviceMemory(
     delayMs: writeDelayMs,
   });
 
+  /** The notices shown: those whose conflict copy is a note outside the Trash. One whose copy is in the Trash waits there, shown again if it is restored. */
   function conflictList(): Conflict[] {
-    return [...conflicts.values()].map(({ notebook, noteId, copyId, title }) => ({ notebook, noteId, copyId, title }));
+    return [...conflicts.values()]
+      .filter((row) => {
+        const copy = entries.get(row.copyId)?.row;
+        return copy !== undefined && !copy.deleted && !isTrashPath(copy.path);
+      })
+      .map(({ notebook, noteId, copyId, title }) => ({ notebook, noteId, copyId, title }));
+  }
+
+  /** Lists the notices shown again, keeping the same array while they are the same. */
+  function refreshConflictViews() {
+    const next = conflictList();
+    const same = next.length === conflictViews.length && next.every((conflict, index) => conflict.copyId === conflictViews[index].copyId);
+    if (!same) conflictViews = next;
   }
 
   /** Keeps notices for `found`, after the ones already kept. */
@@ -105,7 +118,7 @@ export function createDeviceMemory(
       conflicts.set(copyId, { notebook, noteId, copyId, title, order: ++order });
       queues.conflicts.put(copyId);
     }
-    conflictViews = conflictList();
+    refreshConflictViews();
     schedule();
   }
 
@@ -118,7 +131,7 @@ export function createDeviceMemory(
       dropped = true;
     }
     if (!dropped) return false;
-    conflictViews = conflictList();
+    refreshConflictViews();
     schedule();
     return true;
   }
@@ -158,7 +171,8 @@ export function createDeviceMemory(
 
   /**
    * Publishes the notes under `keys` and marks them to be written (or deleted, once gone from memory). A conflict
-   * notice whose copy is among them and is gone, or in the Trash, goes too: there is nothing left for it to open.
+   * notice whose copy is among them and is gone goes too: there is nothing left for it to open. One whose copy moved
+   * to the Trash, or back out of it, is hidden or shown again.
    */
   function changed(keys: Iterable<string>, { edit = false, folders: foldersChanged = false } = {}) {
     const list = [...keys];
@@ -166,12 +180,12 @@ export function createDeviceMemory(
       if (entries.has(key)) queues.notes.put(key);
       else queues.notes.remove(key, key);
     }
-    dropConflicts(
-      list.filter((key) => {
-        const row = entries.get(key)?.row;
-        return conflicts.has(key) && (!row || row.deleted || isTrashPath(row.path));
-      }),
-    );
+    const copies = list.filter((key) => conflicts.has(key));
+    const gone = copies.filter((key) => {
+      const row = entries.get(key)?.row;
+      return !row || row.deleted;
+    });
+    if (!dropConflicts(gone) && copies.length > 0) refreshConflictViews();
     publish(list, edit ? 1 : 0, { folders: foldersChanged });
     schedule();
   }

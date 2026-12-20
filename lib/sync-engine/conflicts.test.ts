@@ -240,4 +240,28 @@ describe("a note changed on two devices", () => {
     expect(file?.[0]).not.toMatch(/^\.trash\//);
     expect(readNote(file?.[1] ?? "").trashed).toBeNull();
   });
+
+  it("announces a conflict copy only while it is outside the Trash, wherever it was made", async () => {
+    const world = createWorld();
+    const { laptop, phone, id } = await sharedNote(world, "Plan");
+
+    laptop.store.editBody(id, "Alpha, from the laptop\n\nBravo\n\nCharlie\n");
+    laptop.store.trashNote(id);
+    phone.store.editBody(id, "Alpha, from the phone\n\nBravo\n\nCharlie\n");
+    await laptop.sync();
+    await phone.sync();
+
+    // Made in the Trash beside the trashed note: nothing to announce there.
+    const copy = [...phone.store.getState().notes.values()].find((note) => note.title === "Plan (conflict copy)");
+    expect(copy?.path).toBe(".trash/Plan (conflict copy).md");
+    expect(phone.engine.getConflicts()).toEqual([]);
+
+    // Restored, it is announced like any conflict copy; trashed again, it isn't.
+    phone.store.restoreNote(copy?.id ?? "");
+    expect(phone.engine.getConflicts()).toEqual([{ notebook: `${member}/${notebook}`, noteId: id, copyId: copy?.id, title: "Plan" }]);
+    phone.store.trashNote(copy?.id ?? "");
+    expect(phone.engine.getConflicts()).toEqual([]);
+    phone.store.restoreNote(copy?.id ?? "");
+    expect(phone.engine.getConflicts()).toHaveLength(1);
+  });
 });
