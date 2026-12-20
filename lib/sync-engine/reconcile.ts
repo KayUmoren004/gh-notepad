@@ -24,8 +24,10 @@ export interface Reconciliation {
  * the same synchronous step it is computed in, so nothing typed can slip
  * between the decision and the change.
  *
- * - Remote notes are matched to device notes by frontmatter `id` (so a rename
- *   elsewhere is followed), falling back to the path both sides agreed on.
+ * - Remote notes are matched to device notes (`matchNotes`): a file still
+ *   where the note was agreed to be, with the id it had then, is that note;
+ *   otherwise by frontmatter `id` (so a rename elsewhere is followed), falling
+ *   back to the path both sides agreed on.
  * - A note with no unsynced changes takes the remote version as it is.
  * - A note with unsynced changes is merged three ways with the remote version
  *   over the version they agreed on (`mergeNote`): edits to different lines
@@ -43,9 +45,12 @@ export interface Reconciliation {
  *   is applied, since no note carries its id any more).
  * - A device note whose path a remote note now holds is re-titled ("Title 2").
  * - Two notes carrying one share id (a file copied outside the app): the one
- *   at the first path, by code units so every device picks the same one,
- *   owns it; the others come in without it and go back without it, like a
- *   conflict copy, so the link serves and follows one note.
+ *   this device already had carrying it keeps it, wherever the copy sorts or
+ *   is renamed to; the others come in without it and go back without it, like
+ *   a conflict copy, so the link serves and follows one note. A device that
+ *   had none of them carrying it takes it out of all of them (`shareKeepers`):
+ *   the link is then stopped rather than risk publishing a copy under it.
+ *   A note deleted here keeps its deletion either way.
  */
 export function reconcile(
   records: readonly SyncRecord[],
@@ -58,41 +63,32 @@ export function reconcile(
   },
 ): Reconciliation {
   const byId = new Map(records.map((record) => [record.id, record]));
-  const byBasePath = new Map(records.flatMap((record) => (record.base ? [[record.base.path, record] as const] : [])));
-  const matched = new Set<string>();
-  const claimedIds = new Set<string>();
   const changes = new Map<string, Extract<PullChange, { device: unknown }> | Extract<PullChange, { remove: true }>>();
   const unmerged: { record: SyncRecord; path: string; remote: RemoteNote }[] = [];
-  const disown = disowner(remote);
+  const pairs = matchNotes(records, remote);
+  const keepers = shareKeepers(pairs);
+  const matched = new Set<string>();
 
-  for (const file of [...remote].sort((a, b) => a.path.localeCompare(b.path))) {
-    const id = readNote(file.text).id;
-    // A second file carrying the same id (a copy made outside the app) is matched by path instead.
-    const byFrontmatter = id && !claimedIds.has(id) ? byId.get(id) : undefined;
-    if (id) claimedIds.add(id);
-    let record = byFrontmatter && !matched.has(byFrontmatter.id) ? byFrontmatter : undefined;
-    if (!record) {
-      const byPath = byBasePath.get(file.path);
-      record = byPath && !matched.has(byPath.id) ? byPath : undefined;
-    }
-
+  for (const { file, record } of pairs) {
     if (!record) {
       const free = (candidate: string) => !byId.has(candidate) && !changes.has(candidate);
+      const id = readNote(file.text).id;
       const fallback = ids.fallback(file.path);
       const key = id && free(id) ? id : free(fallback) ? fallback : ids.random();
-      changes.set(key, { id: key, base: file, device: { path: file.path, text: disown(file, file.text) } });
+      changes.set(key, { id: key, base: file, device: { path: file.path, text: withoutCopiedShare(file, file.text, keepers) } });
       continue;
     }
 
     matched.add(record.id);
     const unchanged = record.base && record.base.sha === file.sha && record.base.path === file.path;
     if (unchanged) {
-      const text = disown(file, record.text);
-      if (text !== record.text) changes.set(record.id, { id: record.id, base: file, device: { path: record.path, text } });
+      // A note deleted here stays deleted: its deletion goes out with the next push.
+      const text = withoutCopiedShare(file, record.text, keepers);
+      if (text !== record.text && !record.deleted) changes.set(record.id, { id: record.id, base: file, device: { path: record.path, text } });
       continue;
     }
     if (!record.dirty) {
-      changes.set(record.id, { id: record.id, base: file, device: { path: file.path, text: disown(file, file.text) } });
+      changes.set(record.id, { id: record.id, base: file, device: { path: file.path, text: withoutCopiedShare(file, file.text, keepers) } });
     } else {
       const renamedHere = record.base !== null && record.path !== record.base.path;
       const path = renamedHere || record.base === null ? record.path : file.path;
@@ -100,7 +96,7 @@ export function reconcile(
       let text = merge?.text ?? record.text;
       // Renamed here while the notebook moved it to the Trash, it stays out of the Trash: no date of being trashed either.
       if (!isTrashPath(path) && readNote(text).trashed !== null) text = writeNote(text, { trashed: "" });
-      changes.set(record.id, { id: record.id, base: file, device: { path, text: disown(file, text) } });
+      changes.set(record.id, { id: record.id, base: file, device: { path, text: withoutCopiedShare(file, text, keepers) } });
       if (merge?.conflict) unmerged.push({ record, path, remote: file });
     }
   }
@@ -121,26 +117,70 @@ export function reconcile(
   return { changes: [...changes.values(), ...retitled], conflicts };
 }
 
+/** One order for paths, by code units, so every device walks a pull's files alike. */
+const byPath = (a: RemoteNote, b: RemoteNote) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
+
 /**
- * For the remote notes of one pull: `text` (the device's text of `file`)
- * without the share id `file` carries, when a note at an earlier path carries
- * it too; `text` as it is otherwise.
+ * Each remote note of a pull with the device note it is, if any. A file still
+ * at the path a note agreed on, carrying the id it carried then, is that note;
+ * then, in path order, a file carrying a note's id is that note (renamed
+ * elsewhere), and a file at a note's agreed path is that note. Each note is
+ * matched once, so a second file carrying the same id (a copy made outside
+ * the app) is a note of its own.
  */
-function disowner(remote: readonly RemoteNote[]) {
-  const shares = new Map<string, string>();
-  const owners = new Map<string, string>();
+function matchNotes(records: readonly SyncRecord[], remote: readonly RemoteNote[]) {
+  const byId = new Map(records.map((record) => [record.id, record]));
+  const byBasePath = new Map(records.flatMap((record) => (record.base ? [[record.base.path, record] as const] : [])));
+  const matches = new Map<RemoteNote, SyncRecord>();
+  const matched = new Set<SyncRecord>();
+  const match = (file: RemoteNote, record: SyncRecord | undefined) => {
+    if (!record || matched.has(record) || matches.has(file)) return;
+    matches.set(file, record);
+    matched.add(record);
+  };
   for (const file of remote) {
+    const record = byBasePath.get(file.path);
+    if (record?.base && readNote(record.base.text).id === readNote(file.text).id) match(file, record);
+  }
+  const sorted = [...remote].sort(byPath);
+  for (const file of sorted) {
+    const id = readNote(file.text).id;
+    if (id) match(file, byId.get(id));
+    match(file, byBasePath.get(file.path));
+  }
+  return sorted.map((file) => ({ file, record: matches.get(file) }));
+}
+
+/**
+ * The paths of the remote notes that keep their share id when more than one
+ * carries it (a file copied outside the app): the one whose device note
+ * already carries it, which every device that knew the note as shared agrees
+ * on, wherever the copy sorts. When no device note carries it, or more than
+ * one does, none keeps it, so a copy never publishes under a link given out
+ * for another note.
+ */
+function shareKeepers(pairs: readonly { file: RemoteNote; record: SyncRecord | undefined }[]) {
+  const carriers = new Map<string, { path: string; known: boolean }[]>();
+  for (const { file, record } of pairs) {
     const share = readNote(file.text).share;
     if (!share) continue;
-    shares.set(file.path, share);
-    const owner = owners.get(share);
-    if (owner === undefined || file.path < owner) owners.set(share, file.path);
+    const known = record !== undefined && readNote(record.text).share === share;
+    carriers.set(share, [...(carriers.get(share) ?? []), { path: file.path, known }]);
   }
-  return (file: RemoteNote, text: string) => {
-    const share = shares.get(file.path);
-    if (!share || owners.get(share) === file.path || readNote(text).share !== share) return text;
-    return writeNote(text, { share: "" });
-  };
+  const keepers = new Set<string>();
+  for (const notes of carriers.values()) {
+    const known = notes.filter((note) => note.known);
+    if (notes.length === 1) keepers.add(notes[0].path);
+    else if (known.length === 1) keepers.add(known[0].path);
+  }
+  return keepers;
+}
+
+/** `text` (the device's text of `file`) without the share id `file` carries, when `file` doesn't keep it (`shareKeepers`). */
+function withoutCopiedShare(file: RemoteNote, text: string, keepers: ReadonlySet<string>) {
+  const share = readNote(file.text).share;
+  if (!share || keepers.has(file.path) || readNote(text).share !== share) return text;
+  return writeNote(text, { share: "" });
 }
 
 /** The notes as they will stand once `changes` are applied, by id. */

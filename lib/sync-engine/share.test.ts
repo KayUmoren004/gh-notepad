@@ -353,13 +353,13 @@ describe("share links of notes that leave", () => {
     const world = createWorld();
     const laptop = await world.signIn(member);
     const { share } = await publishedFrom(laptop, "Original");
-    // A copy of the file made outside the app, then the original deleted there.
+    // A copy of the file made outside the app, then the original deleted there, both before this device pulls.
     const text = world.github.files(member, notebook)["Original.md"];
     world.github.commitFiles(member, notebook, { message: "Copy", files: { "Copy.md": text } });
-    await laptop.sync();
     world.github.commitFiles(member, notebook, { message: "Delete", files: { "Original.md": null } });
 
     await laptop.sync();
+    expect(readNote(world.github.files(member, notebook)["Copy.md"]).share).toBe(share);
     expect(await publishedNote(world, share)).not.toBeNull();
   });
 
@@ -371,7 +371,7 @@ describe("share links of notes that leave", () => {
     world.github.commitFiles(member, notebook, { message: "Copy", files: { "Wiki/Original.md": text } });
 
     await laptop.sync();
-    // Every device picks the same owner, the first path; the other note goes back without the id.
+    // The note the device knew as shared keeps the id; the copy goes back without it.
     expect(readNote(world.github.files(member, notebook)["Wiki/Original.md"]).share).toBeNull();
     expect(readNote(world.github.files(member, notebook)["Original.md"]).share).toBe(share);
     const copy = [...laptop.store.getState().notes.values()].find((note) => note.path === "Wiki/Original.md");
@@ -385,6 +385,72 @@ describe("share links of notes that leave", () => {
     await laptop.sync();
     expect(await publishedNote(world, share)).toBeNull();
     expect(laptop.engine.getStatus().state).toBe("idle");
+  });
+
+  it.each(["Archive/Plan.md", "Plan (private).md", "Plan copy.md", ".trash/Plan.md"])(
+    "keeps the link with the note that was shared when a copy at %s sorts before it",
+    async (copyPath) => {
+      const world = createWorld();
+      const laptop = await world.signIn(member);
+      const { id, share } = await publishedFrom(laptop, "Plan");
+      const text = world.github.files(member, notebook)["Plan.md"];
+      world.github.commitFiles(member, notebook, { message: "Copy", files: { [copyPath]: text } });
+
+      await laptop.sync();
+      expect(readNote(world.github.files(member, notebook)["Plan.md"]).share).toBe(share);
+      expect(readNote(world.github.files(member, notebook)[copyPath]).share).toBeNull();
+      expect(laptop.store.note(id)).toMatchObject({ path: "Plan.md", share, synced: true });
+      expect(await publishedNote(world, share)).toMatchObject({ title: "Plan" });
+
+      // The copy's later edits are never published under the original's link.
+      const copy = [...laptop.store.getState().notes.values()].find((note) => note.path === copyPath);
+      laptop.store.editBody(copy?.id ?? "", "Private draft\n");
+      await laptop.sync();
+      expect((await publishedNote(world, share))?.html).toContain("Plan, for everyone");
+      expect(JSON.stringify(await publishedNote(world, share))).not.toContain("Private draft");
+    },
+  );
+
+  it("gives the link to neither copy on a device that never knew the note as shared: the copy never publishes under it", async () => {
+    const world = createWorld();
+    const laptop = await world.signIn(member);
+    const { share } = await publishedFrom(laptop, "Plan");
+    const text = world.github.files(member, notebook)["Plan.md"];
+    world.github.commitFiles(member, notebook, { message: "Copy", files: { "Archive/Plan.md": text } });
+
+    // A new device pulls both before the laptop has seen the copy.
+    const phone = await world.signIn(member);
+    await phone.sync();
+    const files = world.github.files(member, notebook);
+    expect(readNote(files["Plan.md"]).share).toBeNull();
+    expect(readNote(files["Archive/Plan.md"]).share).toBeNull();
+    await laptop.sync();
+    expect(await publishedNote(world, share)).toBeNull();
+    expect(laptop.engine.getStatus().state).toBe("idle");
+  });
+
+  it("keeps the link when the note that has it is renamed on github.com while a copy's removal of it is on its way", async () => {
+    const world = createWorld();
+    const laptop = await world.signIn(member);
+    const { id, share } = await publishedFrom(laptop, "b");
+    const text = world.github.files(member, notebook)["b.md"];
+    world.github.commitFiles(member, notebook, { message: "Copy", files: { "c.md": text } });
+
+    // The laptop pulls the copy and removes the share id from it; before its push lands, b.md is renamed z.md.
+    const pushing = world.holdGitHub((request) => request.method === "PATCH" && request.url.includes("/git/refs/"));
+    const syncing = laptop.sync().catch(() => undefined);
+    await pushing.reached;
+    world.github.commitFiles(member, notebook, { message: "Rename", files: { "b.md": null, "z.md": text } });
+    pushing.release();
+    await syncing;
+    await laptop.sync();
+    await laptop.sync();
+
+    const files = world.github.files(member, notebook);
+    expect(readNote(files["z.md"]).share).toBe(share);
+    expect(readNote(files["c.md"]).share).toBeNull();
+    expect(laptop.store.note(id)).toMatchObject({ path: "z.md", share, synced: true });
+    expect(await publishedNote(world, share)).toMatchObject({ title: "z" });
   });
 
   it("leaves the note in the notebook when its link can't be taken down, and does both with the next sync", async () => {
