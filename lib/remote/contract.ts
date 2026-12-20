@@ -62,10 +62,11 @@ export interface CommitResponse {
   blobs: Record<string, string>;
 }
 
-/** `POST …/share`: publishes the share link copy of the note at `path`, which carries the share id. */
+/** `POST …/share`: publishes the share link copy of the note at `path`, which carries the share id `id`. */
 export interface ShareRequest {
   branch: string;
   path: string;
+  id: string;
 }
 
 export interface ShareResponse {

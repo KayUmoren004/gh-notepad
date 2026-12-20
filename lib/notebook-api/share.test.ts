@@ -15,8 +15,8 @@ async function sharedNote(world: World, laptop: Device, title: string, share: st
   return id;
 }
 
-const publish = (world: World, path: string, as?: Device, headers?: Record<string, string>) =>
-  world.callApi(`${notebook}/share`, { method: "POST", as, headers, body: { branch: "main", path } });
+const publish = (world: World, path: string, id: string, as?: Device, headers?: Record<string, string>) =>
+  world.callApi(`${notebook}/share`, { method: "POST", as, headers, body: { branch: "main", path, id } });
 
 const revoke = (world: World, id: string, as?: Device, headers?: Record<string, string>) =>
   world.callApi(`${notebook}/share`, { method: "DELETE", as, headers, body: { id } });
@@ -30,7 +30,7 @@ describe("the share routes", () => {
     // The note synced, and sync doesn't keep retrying a publish that can't happen here.
     expect(laptop.engine.getStatus().state).toBe("idle");
 
-    const published = await publish(world, "Trip.md", laptop);
+    const published = await publish(world, "Trip.md", share, laptop);
     expect(published.status).toBe(503);
     expect(await published.json()).toMatchObject({ error: "sharing_unavailable" });
     expect((await revoke(world, share, laptop)).status).toBe(200);
@@ -41,7 +41,7 @@ describe("the share routes", () => {
     await (await world.signIn(member)).sync();
     const before = world.github.requests().length;
 
-    expect((await publish(world, "Trip.md")).status).toBe(401);
+    expect((await publish(world, "Trip.md", newShareId())).status).toBe(401);
     expect((await revoke(world, newShareId())).status).toBe(401);
     expect(world.github.requests().slice(before)).toEqual([]);
   });
@@ -52,7 +52,7 @@ describe("the share routes", () => {
     await laptop.sync();
     const origin = { origin: "https://evil.example" };
 
-    expect((await publish(world, "Trip.md", laptop, origin)).status).toBe(403);
+    expect((await publish(world, "Trip.md", newShareId(), laptop, origin)).status).toBe(403);
     expect((await revoke(world, newShareId(), laptop, origin)).status).toBe(403);
   });
 
@@ -63,7 +63,7 @@ describe("the share routes", () => {
     await sharedNote(world, laptop, "Trip notes", share);
     await world.shareStore.delete(share);
 
-    const response = await publish(world, "Trip notes.md", laptop);
+    const response = await publish(world, "Trip notes.md", share, laptop);
 
     expect(response.status).toBe(201);
     expect(await response.json()).toEqual({ id: share, url: `https://notes.example/s/${share}` });
@@ -74,19 +74,24 @@ describe("the share routes", () => {
     });
   });
 
-  it("refuse a path that isn't a note, a note the notebook doesn't have, and a note that isn't shared", async () => {
+  it("refuse a path that isn't a note, a note the notebook doesn't have, a note that isn't shared, or under another id", async () => {
     const world = createWorld();
     const laptop = await world.signIn(member);
     const id = laptop.store.createNote();
     laptop.store.rename(id, "Plain");
-    await laptop.sync();
+    const share = newShareId();
+    await sharedNote(world, laptop, "Shared", share);
 
-    expect((await publish(world, "../Plain.md", laptop)).status).toBe(400);
-    expect((await publish(world, "attachments/x.png", laptop)).status).toBe(400);
-    expect((await publish(world, "Nope.md", laptop)).status).toBe(404);
-    const unshared = await publish(world, "Plain.md", laptop);
+    const any = newShareId();
+    expect((await publish(world, "../Plain.md", any, laptop)).status).toBe(400);
+    expect((await publish(world, "attachments/x.png", any, laptop)).status).toBe(400);
+    expect((await publish(world, "Nope.md", any, laptop)).status).toBe(404);
+    const unshared = await publish(world, "Plain.md", any, laptop);
     expect(unshared.status).toBe(400);
     expect(await unshared.json()).toMatchObject({ error: "invalid" });
+    expect((await publish(world, "Shared.md", "not-a-share-id", laptop)).status).toBe(400);
+    expect((await publish(world, "Shared.md", any, laptop)).status).toBe(400);
+    expect(await world.shareStore.get(any, SHARE_NOTE_FILE)).toBeNull();
   });
 
   it("never let one notebook replace or revoke another's copy", async () => {
@@ -97,7 +102,7 @@ describe("the share routes", () => {
     await world.shareStore.put(share, [{ path: SHARE_NOTE_FILE, contentType: "application/json", bytes: new TextEncoder().encode(copy) }]);
     await sharedNote(world, laptop, "Mine", share).catch(() => undefined);
 
-    expect((await publish(world, "Mine.md", laptop)).status).toBe(403);
+    expect((await publish(world, "Mine.md", share, laptop)).status).toBe(403);
     expect((await revoke(world, share, laptop)).status).toBe(403);
     expect(new TextDecoder().decode((await world.shareStore.get(share, SHARE_NOTE_FILE))?.bytes)).toBe(copy);
   });

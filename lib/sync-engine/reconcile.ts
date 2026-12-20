@@ -36,7 +36,8 @@ export interface Reconciliation {
  *   so neither is lost.
  *   It follows a remote rename when the device didn't rename it too.
  * - A note gone from the notebook leaves the device too, unless it has
- *   unsynced changes, which are kept and pushed back.
+ *   unsynced changes, which are kept and pushed back, without the share link
+ *   the note had (it was stopped when the note left).
  * - A device note whose path a remote note now holds is re-titled ("Title 2").
  */
 export function reconcile(
@@ -92,7 +93,9 @@ export function reconcile(
   for (const record of records) {
     if (matched.has(record.id) || record.base === null) continue;
     if (record.dirty) {
-      changes.set(record.id, { id: record.id, base: null, device: { path: record.path, text: record.text } });
+      // Its share link went with the note (taken down, and stopped for good): the edit comes back without it.
+      const text = writeNote(record.text, { share: "" });
+      changes.set(record.id, { id: record.id, base: null, device: { path: record.path, text } });
     } else {
       changes.set(record.id, { id: record.id, remove: true });
     }

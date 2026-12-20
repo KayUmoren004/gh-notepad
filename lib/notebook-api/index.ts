@@ -294,9 +294,11 @@ export function createNotebookApi({
       const body = await jsonBody(request);
       const notebook = await notebookRefOf(member, owner, repo, body.branch);
       const path = typeof body.path === "string" ? body.path : "";
+      const id = typeof body.id === "string" ? body.id : "";
       if (!isSafePath(path) || !isNotePath(path)) throw invalid("Not a note");
+      if (!isShareId(id)) throw invalid("Invalid share id");
       if (!shareStore) throw new ApiFailure(503, "sharing_unavailable", SHARING_UNAVAILABLE);
-      const outcome = await inShareStore(() => publishShare({ gitHub, notebook, path, store: shareStore }));
+      const outcome = await inShareStore(() => publishShare({ gitHub, notebook, path, id, store: shareStore }));
       if (outcome.status === "no-such-note") throw new ApiFailure(404, "not_found", "The notebook has no such note");
       if (outcome.status === "not-shared") throw invalid("The note isn't shared");
       if (outcome.status === "taken") throw new ApiFailure(403, "forbidden", "That share link belongs to another notebook");
