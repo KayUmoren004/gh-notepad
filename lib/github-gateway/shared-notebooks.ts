@@ -1,6 +1,6 @@
 import "server-only";
 import { isPersonalNotebook, sameLogin, type NotebookRepository } from "@/lib/notebook-format";
-import type { Collaborator, NotebookInvitation, RemoteNotebook as Notebook } from "@/lib/remote";
+import type { Collaborator, NotebookInvitation, RemoteNotebook } from "@/lib/remote";
 import { asRecord, GitHubError, nonEmptyString, type ApiCall } from "./http";
 
 /**
@@ -26,7 +26,7 @@ const SHARED_NOTEBOOK_DESCRIPTION = "A shared notebook, kept by gh-notepad";
 const PER_PAGE = 100;
 const MAX_PAGES = 50;
 
-export type CreateNotebookOutcome = { status: "created"; notebook: Notebook } | { status: "name-taken" };
+export type CreateNotebookOutcome = { status: "created"; notebook: RemoteNotebook } | { status: "name-taken" };
 
 export type InviteOutcome =
   | { status: "invited"; invitation: NotebookInvitation }
@@ -38,9 +38,9 @@ export type InviteOutcome =
 /** Shared-notebook operations on GitHub, acting as one signed-in member. */
 export interface SharedNotebooksGitHub {
   /** Every notebook the member owns or collaborates on: repositories tagged with the notebook topic, plus the personal notebook. */
-  listNotebooks: () => Promise<Notebook[]>;
+  listNotebooks: () => Promise<RemoteNotebook[]>;
   /** The notebook at `owner/repo` if the member can open it and it is one (tagged, or their personal notebook); `null` otherwise. */
-  findNotebook: (notebook: NotebookRepository) => Promise<Notebook | null>;
+  findNotebook: (notebook: NotebookRepository) => Promise<RemoteNotebook | null>;
   /** A private repository in the member's account, with an initial commit, tagged as a notebook. */
   createSharedNotebook: (name: string) => Promise<CreateNotebookOutcome>;
   /** The owner and every collaborator. Any collaborator may ask. */
@@ -112,7 +112,7 @@ export function sharedNotebooksGitHub(api: ApiCall, login: string): SharedNotebo
     return items;
   }
 
-  function notebookFrom(value: unknown): Notebook | null {
+  function notebookFrom(value: unknown): RemoteNotebook | null {
     const body = asRecord(value);
     const owner = nonEmptyString(asRecord(body.owner).login);
     const repo = nonEmptyString(body.name);
