@@ -1,22 +1,17 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { SharedNoteView } from "@/components/share/shared-note-view";
-import { isShareId, SHARE_NOTE_FILE, type PublishedNote } from "@/lib/share";
+import { isShareId } from "@/lib/share";
+import { readSharedNote, type PublishedNote } from "@/lib/share/server";
 import { shareStoreFromEnv } from "@/lib/share-store";
 
-// Every visit reads the store: a republished or revoked note shows at once.
+// Every visit reads the store: a republished note, or one taken down, shows at once.
 export const dynamic = "force-dynamic";
 
-/** The published copy under `id`, or `null` when there is none (or the id isn't even one). */
+/** The note published under `id`, or `null` when there is none (or the id isn't even one). */
 async function publishedNote(id: string): Promise<PublishedNote | null> {
-  if (!isShareId(id)) return null;
-  const file = await shareStoreFromEnv()?.get(id, SHARE_NOTE_FILE);
-  if (!file) return null;
-  try {
-    return JSON.parse(new TextDecoder().decode(file.bytes)) as PublishedNote;
-  } catch {
-    return null;
-  }
+  const store = shareStoreFromEnv();
+  return isShareId(id) && store ? readSharedNote(store, id) : null;
 }
 
 export async function generateMetadata({ params }: PageProps<"/s/[id]">): Promise<Metadata> {

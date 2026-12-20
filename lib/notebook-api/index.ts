@@ -26,7 +26,8 @@ import {
   type NotebookRepository,
 } from "@/lib/notebook-format";
 import { ApiFailure, invalid, jsonBody, pathSegments, reply, routeHandler, type RouteContext } from "@/lib/route-kit";
-import { isShareId, publishShare, revokeShare, shareUrl } from "@/lib/share";
+import { isShareId, shareUrl } from "@/lib/share";
+import { publishShare, takeDownShare } from "@/lib/share/server";
 import { shareStoreFromEnv, type ShareStore } from "@/lib/share-store";
 import {
   BLOBS_PER_REQUEST,
@@ -41,8 +42,8 @@ import {
   type FilesResponse,
   type HeadResponse,
   type NotebookRef,
-  type RevokeShareResponse,
   type ShareResponse,
+  type TakeDownShareResponse,
   type VersionsResponse,
 } from "@/lib/remote";
 
@@ -62,11 +63,14 @@ import {
  *   GET  /api/notebooks/:owner/:repo/attachments/:name ?branch=&sha=  the attachment's bytes, cacheable
  *   GET  /api/notebooks/:owner/:repo/versions        ?branch=&path=   a note's versions, renames followed
  *   GET  /api/notebooks/:owner/:repo/file            ?commit=&path=   a note's text at a commit
- *   POST /api/notebooks/:owner/:repo/share           { branch, path, id }  publishes the note's share link copy: { id, url }
- *                                                    (410 `revoked` once sharing under the id was stopped,
+ *   POST /api/notebooks/:owner/:repo/share           { branch, path, id }  publishes the note's share link: { id, url }
+ *                                                    (410 `stopped` once sharing under the id was stopped,
  *                                                    503 `sharing_unavailable` on a deployment without a share store)
- *   DELETE /api/notebooks/:owner/:repo/share         { id, forGood? }  takes a share link's copy down;
- *                                                    `forGood` (stopping sharing) also keeps the id from coming back
+ *   DELETE /api/notebooks/:owner/:repo/share         { id, forGood? }  takes a share link down;
+ *                                                    `forGood` stops sharing: the id never comes back
+ *
+ * A share link belongs to its notebook by GitHub's repository id, so the
+ * share routes ask GitHub for it (ADR 0006).
  */
 export interface NotebookApi {
   handle: (request: NextRequest) => Promise<Response>;
@@ -85,6 +89,9 @@ export interface NotebookApiOptions {
    */
   shareStore?: ShareStore | null;
 }
+
+/** A share id that belongs to another notebook: not this one's to publish under or take down. */
+const otherNotebook = () => new ApiFailure<ApiErrorCode>(403, "forbidden", "That share link belongs to another notebook");
 
 /** Why a deployment can't publish share links, for the member. */
 const SHARING_UNAVAILABLE = "Sharing isn't set up on this deployment: it needs Vercel Blob storage (BLOB_READ_WRITE_TOKEN)";
@@ -298,15 +305,17 @@ export function createNotebookApi({
       const body = await jsonBody(request);
       const notebook = await notebookRefOf(member, owner, repo, body.branch);
       const path = typeof body.path === "string" ? body.path : "";
-      const id = typeof body.id === "string" ? body.id : "";
+      // A tab from before the device named the id sends none: the id the note carries is meant.
+      const id = typeof body.id === "string" ? body.id : body.id === undefined ? null : "";
       if (!isSafePath(path) || !isNotePath(path)) throw invalid("Not a note");
-      if (!isShareId(id)) throw invalid("Invalid share id");
+      if (id !== null && !isShareId(id)) throw invalid("Invalid share id");
       if (!shareStore) throw new ApiFailure<ApiErrorCode>(503, "sharing_unavailable", SHARING_UNAVAILABLE);
-      const outcome = await inShareStore(() => publishShare({ gitHub, notebook, path, id, store: shareStore }));
-      if (outcome.status === "no-such-note") throw new ApiFailure(404, "not_found", "The notebook has no such note");
+      const notebookKey = String(await gitHub.repositoryId(notebook));
+      const outcome = await inShareStore(() => publishShare({ gitHub, notebook, notebookKey, path, id, store: shareStore }));
+      if (outcome.status === "no-such-note") throw new ApiFailure<ApiErrorCode>(404, "not_found", "The notebook has no such note");
       if (outcome.status === "not-shared") throw invalid("The note isn't shared");
-      if (outcome.status === "taken") throw new ApiFailure(403, "forbidden", "That share link belongs to another notebook");
-      if (outcome.status === "revoked") throw new ApiFailure<ApiErrorCode>(410, "revoked", "Sharing was stopped for that link");
+      if (outcome.status === "other-notebook") throw otherNotebook();
+      if (outcome.status === "stopped") throw new ApiFailure<ApiErrorCode>(410, "stopped", "Sharing was stopped for that link");
       const published: ShareResponse = { id: outcome.id, url: shareUrl(appUrl, outcome.id) };
       return reply(published, 201);
     }
@@ -318,11 +327,12 @@ export function createNotebookApi({
       if (!isShareId(id)) throw invalid("Invalid share id");
       const forGood = body.forGood === true;
       // Without a share store nothing was ever published here: there is nothing to take down.
-      if (!shareStore) return reply({ id } satisfies RevokeShareResponse);
-      const outcome = await inShareStore(() => revokeShare({ notebook, id, store: shareStore, forGood }));
-      if (outcome.status === "taken") throw new ApiFailure(403, "forbidden", "That share link belongs to another notebook");
-      const revoked: RevokeShareResponse = { id };
-      return reply(revoked);
+      if (!shareStore) return reply({ id } satisfies TakeDownShareResponse);
+      const notebookKey = String(await gitHub.repositoryId(notebook));
+      const outcome = await inShareStore(() => takeDownShare({ notebookKey, id, store: shareStore, forGood }));
+      if (outcome.status === "other-notebook") throw otherNotebook();
+      const takenDown: TakeDownShareResponse = { id };
+      return reply(takenDown);
     }
 
     throw new ApiFailure(404, "not_found", "No such route");
@@ -336,7 +346,7 @@ export function createNotebookApi({
       if (error instanceof GitHubError) throw error;
       // Logged without anything from the note.
       console.error(`Share store request failed: ${error instanceof Error ? error.message : String(error)}`);
-      throw new ApiFailure(502, "share_store_unavailable", "The share link couldn't be updated; it will be retried");
+      throw new ApiFailure<ApiErrorCode>(502, "share_store_unavailable", "The share link couldn't be updated; it will be retried");
     }
   }
 

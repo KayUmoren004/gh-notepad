@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { readNote } from "@/lib/notebook-format";
-import { newShareId, SHARE_NOTE_FILE } from "@/lib/share";
+import { newShareId } from "@/lib/share";
+import { readSharedNote } from "@/lib/share/server";
 import { createWorld, type Device, type World } from "@/test/devices";
 
 const member = "octo-member";
@@ -215,8 +216,7 @@ describe("a note changed on two devices", () => {
     const files = world.github.files(member, notebook);
     expect(readNote(files["Plan (conflict copy).md"]).share).toBeNull();
     expect(files["Plan (conflict copy).md"]).not.toContain("share");
-    const published = await world.shareStore.get(share, SHARE_NOTE_FILE);
-    expect(JSON.parse(new TextDecoder().decode(published?.bytes))).toMatchObject({
+    expect(await readSharedNote(world.shareStore, share)).toMatchObject({
       title: "Plan",
       html: expect.stringContaining("Alpha, from the phone"),
     });

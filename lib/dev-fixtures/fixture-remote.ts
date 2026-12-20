@@ -121,7 +121,7 @@ export function createFixtureRemote(state: UiState): Remote {
       id,
       url: new URL(`/dev/share`, globalThis.location?.origin ?? "http://localhost").toString(),
     }),
-    revokeShare: async () => {},
+    takeDownShare: async () => {},
 
     listNotebooks: async () => [...notebooks.values()].map(asRemoteNotebook),
     createNotebook: async (name) => {

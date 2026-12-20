@@ -4,9 +4,11 @@ import { createMemoryShareStore } from "./memory";
 import type { ShareStore } from "./store";
 
 /**
- * The share store (ticket #14, ADR 0004): where the published copy of a shared
- * note lives, keyed by its unguessable share id. A small interface with two
- * implementations: Vercel Blob (private blobs, chosen when
+ * The share store (ticket #14, ADR 0004, ADR 0006): where share links' published
+ * copies and share records live. A small store of files by opaque key, with
+ * read-after-write on a key and conditional writes, and no listing
+ * (`store.ts` states the contract); `lib/share` owns what lives under which
+ * key. Two implementations: Vercel Blob (private blobs, chosen when
  * `BLOB_READ_WRITE_TOKEN` is set) and memory (tests, and development or
  * end-to-end runs without Vercel). Nothing else in the app knows which is in
  * use. A production deployment without a token has neither: sharing is
@@ -14,7 +16,7 @@ import type { ShareStore } from "./store";
  */
 export { createBlobShareStore } from "./blob";
 export { createMemoryShareStore } from "./memory";
-export type { ShareFile, ShareStore } from "./store";
+export { ShareStoreConflict, type ShareStore, type StoredFile, type VersionedFile, type WriteCondition } from "./store";
 
 const MEMORY_STORE = Symbol.for("gh-notepad.share-store");
 

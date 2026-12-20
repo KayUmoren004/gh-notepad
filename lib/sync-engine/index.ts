@@ -36,11 +36,15 @@
  *   What was deleted from the Trash for good goes as delete units
  *   (`Remove "Plan" from Trash`, `Empty Trash`), and every push first purges
  *   whatever has waited in the Trash for the retention period.
- * - Share links (`share.ts`): a shared note republishes after each push that
- *   lands it. One that leaves (to the Trash, deleted for good, emptied or
- *   purged, or removed in the notebook elsewhere) has its published copy
- *   taken down before the change is committed or applied, so a link never
- *   outlives its note; restoring a trashed note puts the same link back up.
+ * - Share links (`share.ts`, ADR 0006): a shared note republishes after each
+ *   push that lands it, and after a pull that brings it changed. A link no
+ *   note carries outside the Trash any more is taken down before the change
+ *   is committed or applied, so a link never outlives its note: restorably
+ *   when the note is in the Trash (restoring it puts the same link back up,
+ *   and the link is taken down a second time once the move has landed), and
+ *   stopped for good when no note carries its share id at all (deleted for
+ *   good, emptied or purged, removed elsewhere, revived without its link, or
+ *   given another id on another device at the same time).
  * - Every notebook the member can open is synced, the personal one first:
  *   the list is asked for on start, every few minutes, and on demand
  *   (`refreshNotebooks`, after creating a notebook or accepting an

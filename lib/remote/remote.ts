@@ -20,7 +20,8 @@ import {
   type NotebookResponse,
   type NotebooksResponse,
   type RemoteFile,
-  type RevokeShareResponse,
+  type TakeDownShareRequest,
+  type TakeDownShareResponse,
   type ShareRequest,
   type ShareResponse,
   type RemoteVersion,
@@ -83,10 +84,10 @@ export interface Remote {
   ) => Promise<CommitResult>;
   /** Stores an attachment's bytes on GitHub as a blob, to name in a later commit; returns its SHA. */
   storeAttachment: (notebook: NotebookRef, attachment: { type: string; bytes: Blob }) => Promise<string>;
-  /** Publishes, or republishes, the share link copy of the note at `path` as it stands at the notebook's head. */
+  /** Publishes, or republishes, the share link of the note at `path` under its share id `id`, as the note stands at the notebook's head. */
   publishShare: (notebook: NotebookRef, path: string, id: string) => Promise<ShareResponse>;
-  /** Removes the published copy under share id `id`; `forGood` when the member stops sharing, so nothing publishes under it again. */
-  revokeShare: (notebook: NotebookRef, id: string, options?: { forGood?: boolean }) => Promise<void>;
+  /** Takes the share link under `id` down; `forGood` stops sharing, so nothing publishes under it again. */
+  takeDownShare: (notebook: NotebookRef, id: string, options?: { forGood?: boolean }) => Promise<void>;
 
   /** Every notebook the member owns or collaborates on (the personal notebook among them once it exists). */
   listNotebooks: () => Promise<RemoteNotebook[]>;
@@ -204,10 +205,10 @@ export function createRemote({ baseUrl = "", fetch: send = (...args) => fetch(..
         body: { branch: notebook.branch, path, id } satisfies ShareRequest,
       }),
 
-    revokeShare: async (notebook, id, { forGood = false } = {}) => {
-      await call<RevokeShareResponse>(`${routes.notebook(notebook)}/share`, {
+    takeDownShare: async (notebook, id, { forGood = false } = {}) => {
+      await call<TakeDownShareResponse>(`${routes.notebook(notebook)}/share`, {
         method: "DELETE",
-        body: forGood ? { id, forGood } : { id },
+        body: (forGood ? { id, forGood } : { id }) satisfies TakeDownShareRequest,
       });
     },
 

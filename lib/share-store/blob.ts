@@ -1,64 +1,64 @@
 import "server-only";
-import { BlobNotFoundError, del, get, list, put } from "@vercel/blob";
-import type { ShareStore } from "./store";
+import { BlobNotFoundError, BlobPreconditionFailedError, del, get, put } from "@vercel/blob";
+import { ShareStoreConflict, type ShareStore, type WriteCondition } from "./store";
 
 /**
- * A share store on Vercel Blob. Every file is a private blob under
- * `shares/<id>/`, so nothing is reachable at a Blob URL: the app reads a copy
- * with its token and serves it from `/s/<id>`, and revoking deletes it for
- * good. Reads bypass the CDN cache, so a republished note shows at once.
+ * A share store on Vercel Blob (`@vercel/blob` 2.9). Every key is a private
+ * blob at `shares/<key>`, so nothing is reachable at a Blob URL: the app reads
+ * it with its token. What `ShareStore` promises comes from the SDK as follows
+ * (its type declarations; nothing here relies on behaviour they don't state):
+ *
+ * - Read-after-write on one key: `get` with `useCache: false` "fetches
+ *   directly from origin storage, guaranteeing the latest content".
+ * - Conditional writes: `put` with `ifMatch` (the ETag a read or write
+ *   returned) writes only if the blob still has it, and fails with
+ *   `BlobPreconditionFailedError` otherwise; `allowOverwrite: false` fails if
+ *   the blob exists. The SDK doesn't name the error for that one, so any
+ *   failure of a create is checked by reading the key again.
+ * - `list` is never used: the SDK says nothing about how soon it shows a write
+ *   or a delete, and nothing here needs it.
  */
 export function createBlobShareStore({ token }: { token: string }): ShareStore {
-  const prefix = (id: string) => `shares/${id}/`;
+  const pathname = (key: string) => `shares/${key}`;
 
-  async function urlsUnder(id: string): Promise<string[]> {
-    const urls: string[] = [];
-    let cursor: string | undefined;
-    do {
-      const page = await list({ prefix: prefix(id), token, cursor, limit: 1000 });
-      urls.push(...page.blobs.map((blob) => blob.url));
-      cursor = page.hasMore ? page.cursor : undefined;
-    } while (cursor);
-    return urls;
-  }
-
-  return {
-    put: async (id, files) => {
-      const written = new Set<string>();
-      for (const file of files) {
-        const pathname = prefix(id) + file.path;
-        const stored = await put(pathname, Buffer.from(file.bytes), {
-          access: "private",
-          token,
-          contentType: file.contentType,
-          addRandomSuffix: false,
-          allowOverwrite: true,
-        });
-        written.add(stored.url);
-      }
-      const stale = (await urlsUnder(id)).filter((url) => !written.has(url));
-      if (stale.length > 0) await del(stale, { token });
-    },
-
-    get: async (id, path) => {
+  const store: ShareStore = {
+    read: async (key) => {
       let result;
       try {
-        result = await get(prefix(id) + path, { access: "private", token, useCache: false });
+        result = await get(pathname(key), { access: "private", token, useCache: false });
       } catch (error) {
         if (error instanceof BlobNotFoundError) return null;
         throw error;
       }
       if (!result || result.statusCode !== 200) return null;
       return {
-        path,
         contentType: result.blob.contentType,
         bytes: new Uint8Array(await new Response(result.stream).arrayBuffer()),
+        version: result.blob.etag,
       };
     },
 
-    delete: async (id) => {
-      const urls = await urlsUnder(id);
-      if (urls.length > 0) await del(urls, { token });
+    write: async (key, file, condition: WriteCondition = {}) => {
+      const { ifVersion } = condition;
+      try {
+        const stored = await put(pathname(key), Buffer.from(file.bytes), {
+          access: "private",
+          token,
+          contentType: file.contentType,
+          addRandomSuffix: false,
+          ...(ifVersion === undefined ? { allowOverwrite: true } : ifVersion === null ? { allowOverwrite: false } : { ifMatch: ifVersion }),
+        });
+        return stored.etag;
+      } catch (error) {
+        if (error instanceof BlobPreconditionFailedError) throw new ShareStoreConflict(key);
+        if (ifVersion === null && (await store.read(key)) !== null) throw new ShareStoreConflict(key);
+        throw error;
+      }
+    },
+
+    delete: async (keys) => {
+      if (keys.length > 0) await del(keys.map(pathname), { token });
     },
   };
+  return store;
 }

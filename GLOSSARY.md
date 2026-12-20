@@ -107,3 +107,23 @@ _Avoid_: Invite (as a noun), request
 **Share link**:
 A read-only public URL for one note that anyone holding it can view without signing in.
 _Avoid_: Public note, published note
+
+**Share id**:
+The unguessable part of a share link, kept in the note's frontmatter while the note is shared; it belongs to one notebook for good.
+_Avoid_: Token, slug
+
+**Published copy**:
+The snapshot of a shared note, with the attachments it shows, that a share link serves; it is replaced each time the note syncs.
+_Avoid_: Snapshot, export
+
+**Take down**:
+Stop serving a share link's published copy for now, as when its note moves to the Trash; restoring the note puts the same link back up.
+_Avoid_: Revoke, unpublish
+
+**Stop sharing**:
+Take a share link down for good: nothing is published under its share id again. Done by the member, or by the app when no note carries the id any more.
+_Avoid_: Revoke, unshare
+
+**Share record**:
+What the app keeps per share id beside its published copy: the notebook the id belongs to, and whether its link is published, taken down or stopped.
+_Avoid_: Mark, share state

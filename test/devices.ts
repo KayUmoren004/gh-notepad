@@ -3,7 +3,7 @@ import { NextRequest } from "next/server";
 import { authFromEnv } from "@/lib/auth";
 import { openDeviceStore, type DeviceStore } from "@/lib/device-store";
 import { notebookApiFromEnv } from "@/lib/notebook-api";
-import { createRemote } from "@/lib/remote";
+import { createRemote, type Remote } from "@/lib/remote";
 import { createMemoryShareStore, type ShareStore } from "@/lib/share-store";
 import { sharedNotebooksApiFromEnv } from "@/lib/shared-notebooks-api";
 import { createSyncEngine, type SyncEngine, type SyncEngineOptions } from "@/lib/sync-engine";
@@ -33,6 +33,8 @@ export interface Device {
   cookies: CookieJar;
   store: DeviceStore;
   engine: SyncEngine;
+  /** The device's remote, for what the UI calls on its own rather than through sync (stopping sharing). */
+  remote: Remote;
   /** Runs a sync to completion (joining one already running, and its follow-up). */
   sync: () => Promise<void>;
   /** Takes the device offline, or puts it behind a GitHub that keeps failing; `online` again when done. */
@@ -187,6 +189,7 @@ export function createWorld({
       cookies: jar,
       store,
       engine,
+      remote,
       sync: () => engine.sync(),
       setNetwork: (next) => {
         network = next;

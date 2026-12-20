@@ -62,11 +62,15 @@ export interface CommitResponse {
   blobs: Record<string, string>;
 }
 
-/** `POST …/share`: publishes the share link copy of the note at `path`, which carries the share id `id`. */
+/**
+ * `POST …/share`: publishes the share link of the note at `path`, which
+ * carries the share id `id`. A request without `id` (from a tab older than
+ * the field) publishes under the id the note carries.
+ */
 export interface ShareRequest {
   branch: string;
   path: string;
-  id: string;
+  id?: string;
 }
 
 export interface ShareResponse {
@@ -77,16 +81,17 @@ export interface ShareResponse {
 }
 
 /**
- * `DELETE …/share`: removes the published copy under `id`. `forGood` when the
- * member stops sharing: nothing is published under `id` again (a later
- * `POST` answers 410 `revoked`).
+ * `DELETE …/share`: takes the share link under `id` down: nothing is served
+ * there once it answers. `forGood` stops sharing: nothing is published under
+ * `id` again (a later `POST` answers 410 `stopped`). Without it the note's
+ * notebook may publish under `id` again (a trashed note restored).
  */
-export interface RevokeShareRequest {
+export interface TakeDownShareRequest {
   id: string;
   forGood?: boolean;
 }
 
-export interface RevokeShareResponse {
+export interface TakeDownShareResponse {
   id: string;
 }
 
@@ -122,11 +127,12 @@ export type ApiErrorCode =
   | "branch_moved"
   | "rate_limited"
   | "github_unavailable"
+  /** The share store failed this time (an outage, or a race lost too often): the device tries again with its next sync. */
   | "share_store_unavailable"
   /** This deployment has no share store: share links can't be published here at all. */
   | "sharing_unavailable"
-  /** The member stopped sharing under that share id: it is never published again. */
-  | "revoked";
+  /** Sharing under that share id was stopped: it is never published again. */
+  | "stopped";
 
 export interface ApiErrorBody {
   error: ApiErrorCode;

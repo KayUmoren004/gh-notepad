@@ -49,6 +49,12 @@ export interface MemberGitHub {
   /** The member's personal notebook (`<login>/my-notes`), created private with an initial commit if missing. */
   ensurePersonalNotebook: () => Promise<NotebookRef>;
   /**
+   * GitHub's numeric id of the notebook's repository: it stays the same when
+   * the repository is renamed or transferred, so it names the notebook for
+   * good (share links belong to it).
+   */
+  repositoryId: (notebook: NotebookRepository) => Promise<number>;
+  /**
    * The branch's head commit. With the `known` commit it is a conditional
    * request: an unchanged branch answers 304, which costs no rate limit.
    */
@@ -166,6 +172,12 @@ export function memberGitHub(api: ApiCall, login: string): MemberGitHub {
         if (error instanceof GitHubError && error.status === 422) return locationOf(await getJson(path));
         throw error;
       }
+    },
+
+    repositoryId: async (notebook) => {
+      const id = (await getJson(repoPath(notebook))).id;
+      if (typeof id !== "number") throw new GitHubError("Unexpected repository response", 502);
+      return id;
     },
 
     getHead: async (notebook, known) => {

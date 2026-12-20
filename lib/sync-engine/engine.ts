@@ -265,7 +265,7 @@ export function createSyncEngine({
 
     for (let attempt = 1; ; attempt++) {
       await pull(id, ref);
-      if ((await push(id, ref)) !== "branch-moved") return shares.republish(id, ref);
+      if ((await push(id, ref)) !== "branch-moved") return shares.afterPush(id, ref);
       if (attempt >= MAX_ATTEMPTS) throw new Error("The notebook kept changing while syncing");
     }
   }

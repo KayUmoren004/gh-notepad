@@ -1,25 +1,41 @@
 /**
- * Share links (ticket #14, ADR 0004): a read-only public copy of one note,
- * published under an unguessable id to the share store and served at
- * `/s/<id>` without a session.
+ * Share links (ticket #14, ADR 0004, ADR 0006): a read-only published copy of
+ * one note, under an unguessable share id, served at `/s/<id>` without a
+ * session.
  *
  * - `newShareId` makes the id (128 random bits); `isShareId` checks the shape.
  * - `renderShareHtml` turns the note's Markdown into HTML with nothing unsafe
  *   in it: raw HTML shown as text, links limited to the web and mail, images
  *   limited to the notebook's attachments (pointed at the published copies)
  *   and the web.
+ * - Each id has one share record in the share store (`record.ts`): the
+ *   notebook it belongs to, for good (GitHub's repository id, so a rename or
+ *   transfer changes nothing), and whether its link is published, taken down
+ *   or stopped. Every change to it is a conditional write, so the guarantees
+ *   below rest only on the store's read-after-write on one key and its
+ *   conditional writes, never on listing.
  * - `publishShare` reads the note at its notebook's head on GitHub, renders
- *   it, copies the attachments it uses and puts the lot in the store under the
- *   id in the note's frontmatter (never for a note in the Trash);
- *   `revokeShare` deletes a copy and marks the take-down, so a publish already
- *   on its way takes its copy back down, and when the member stops sharing (or
- *   the note is deleted), keeps the id from being published again by that
- *   notebook. An id belongs to the notebook that published it: no other can
- *   publish under it, mark it or take it down. Neither ever includes another
- *   note, the frontmatter, or a private attachment URL.
+ *   it, copies the attachments it uses under a fresh copy key and switches the
+ *   record to that copy, unless the record changed since the publish read it
+ *   (never for a note in the Trash, an id of another notebook's, or a stopped
+ *   one). A publish only ever removes the copy it wrote, or the one it
+ *   replaced.
+ * - `takeDownShare` switches the record to taken down (restorable: the note
+ *   moved to the Trash) or, `forGood`, to stopped (the member stopped sharing,
+ *   or no note carries the id any more), then removes the copy. Once it has
+ *   returned nothing is served under the id, and no publish already on its way
+ *   can bring the copy back. One notebook can never publish under, take down
+ *   or stop another's id.
+ * - `readSharedNote` and `readSharedFile` read what the record names, for the
+ *   public page and its attachments.
+ * - Neither the copy nor the page ever includes another note, the
+ *   frontmatter, or a private attachment URL.
  * - `sharePath` and `shareUrl` name the public page.
+ *
+ * Publishing, taking down and reading are server-only and live in a second
+ * entry file, `lib/share/server.ts`, which server code imports by path; this
+ * file is safe for the client (the share dialog makes ids here).
  */
-export { publishShare, revokeShare, SHARE_NOTE_FILE, type PublishedNote, type PublishOutcome, type RevokeOutcome } from "./publish";
 export { renderShareHtml, type RenderedShare, type RenderOptions } from "./render";
 export { isShareId, newShareId } from "./share-id";
 export { sharePath, shareUrl } from "./urls";
