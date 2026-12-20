@@ -62,10 +62,11 @@ export interface CommitResponse {
   blobs: Record<string, string>;
 }
 
-/** `POST …/share`: publishes the share link copy of the note at `path`, which carries the share id. */
+/** `POST …/share`: publishes the share link copy of the note at `path`, which carries the share id `id`. */
 export interface ShareRequest {
   branch: string;
   path: string;
+  id: string;
 }
 
 export interface ShareResponse {
@@ -121,7 +122,11 @@ export type ApiErrorCode =
   | "branch_moved"
   | "rate_limited"
   | "github_unavailable"
-  | "share_store_unavailable";
+  | "share_store_unavailable"
+  /** This deployment has no share store: share links can't be published here at all. */
+  | "sharing_unavailable"
+  /** The member stopped sharing under that share id: it is never published again. */
+  | "revoked";
 
 export interface ApiErrorBody {
   error: ApiErrorCode;

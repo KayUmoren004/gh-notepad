@@ -21,6 +21,7 @@ import {
   type NotebooksResponse,
   type RemoteFile,
   type RevokeShareResponse,
+  type ShareRequest,
   type ShareResponse,
   type RemoteVersion,
   type VersionsResponse,
@@ -83,7 +84,7 @@ export interface Remote {
   /** Stores an attachment's bytes on GitHub as a blob, to name in a later commit; returns its SHA. */
   storeAttachment: (notebook: NotebookRef, attachment: { type: string; bytes: Blob }) => Promise<string>;
   /** Publishes, or republishes, the share link copy of the note at `path` as it stands at the notebook's head. */
-  publishShare: (notebook: NotebookRef, path: string) => Promise<ShareResponse>;
+  publishShare: (notebook: NotebookRef, path: string, id: string) => Promise<ShareResponse>;
   /** Removes the published copy under share id `id`; `forGood` when the member stops sharing, so nothing publishes under it again. */
   revokeShare: (notebook: NotebookRef, id: string, options?: { forGood?: boolean }) => Promise<void>;
 
@@ -197,10 +198,10 @@ export function createRemote({ baseUrl = "", fetch: send = (...args) => fetch(..
         })
       ).sha,
 
-    publishShare: (notebook, path) =>
+    publishShare: (notebook, path, id) =>
       call<ShareResponse>(`${routes.notebook(notebook)}/share`, {
         method: "POST",
-        body: { branch: notebook.branch, path },
+        body: { branch: notebook.branch, path, id } satisfies ShareRequest,
       }),
 
     revokeShare: async (notebook, id, { forGood = false } = {}) => {

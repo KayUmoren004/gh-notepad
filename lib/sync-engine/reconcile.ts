@@ -30,11 +30,14 @@ export interface Reconciliation {
  * - A note with unsynced changes is merged three ways with the remote version
  *   over the version they agreed on (`mergeNote`): edits to different lines
  *   join, and the result goes out with the next push. Where both changed the
- *   same lines, the device's text stays and the remote version becomes a
- *   conflict copy beside it (`<title> (conflict copy)`), so neither is lost.
+ *   same lines, the device's text stays (its frontmatter still merged, so a
+ *   share link or trashed date set elsewhere isn't lost) and the remote
+ *   version becomes a conflict copy beside it (`<title> (conflict copy)`),
+ *   so neither is lost.
  *   It follows a remote rename when the device didn't rename it too.
  * - A note gone from the notebook leaves the device too, unless it has
- *   unsynced changes, which are kept and pushed back.
+ *   unsynced changes, which are kept and pushed back, without the share link
+ *   the note had (it was stopped when the note left).
  * - A device note whose path a remote note now holds is re-titled ("Title 2").
  */
 export function reconcile(
@@ -82,19 +85,17 @@ export function reconcile(
       const renamedHere = record.base !== null && record.path !== record.base.path;
       const path = renamedHere || record.base === null ? record.path : file.path;
       const merge = record.base ? mergeNote(record.text, record.base.text, file.text) : null;
-      if (merge && !merge.conflict) {
-        changes.set(record.id, { id: record.id, base: file, device: { path, text: merge.text } });
-      } else {
-        changes.set(record.id, { id: record.id, base: file, device: { path, text: record.text } });
-        if (merge?.conflict) unmerged.push({ record, path, remote: file });
-      }
+      changes.set(record.id, { id: record.id, base: file, device: { path, text: merge?.text ?? record.text } });
+      if (merge?.conflict) unmerged.push({ record, path, remote: file });
     }
   }
 
   for (const record of records) {
     if (matched.has(record.id) || record.base === null) continue;
     if (record.dirty) {
-      changes.set(record.id, { id: record.id, base: null, device: { path: record.path, text: record.text } });
+      // Its share link went with the note (taken down, and stopped for good): the edit comes back without it.
+      const text = writeNote(record.text, { share: "" });
+      changes.set(record.id, { id: record.id, base: null, device: { path: record.path, text } });
     } else {
       changes.set(record.id, { id: record.id, remove: true });
     }

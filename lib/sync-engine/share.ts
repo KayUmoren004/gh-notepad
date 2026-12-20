@@ -1,6 +1,6 @@
 import type { DeviceStore, PullChange, SyncRecord } from "@/lib/device-store";
 import { isTrashPath, readNote } from "@/lib/notebook-format";
-import { RemoteError, type NotebookRef, type Remote } from "@/lib/remote";
+import { RemoteError, type ApiErrorCode, type NotebookRef, type Remote } from "@/lib/remote";
 import type { PushedNote } from "./batches";
 
 /**
@@ -16,12 +16,20 @@ import type { PushedNote } from "./batches";
  *   or purged from the Trash, or removed in the notebook by another device or
  *   on github.com) has its published copy taken down before the change is
  *   committed or applied: if that fails, nothing else happens and the next
- *   sync tries both again, so a link never outlives its note. A trashed note
- *   keeps its share id, so restoring it publishes the copy again under the
- *   same link.
+ *   sync tries both again, so a link never outlives its note. A note gone for
+ *   good has its link stopped for good (no note carries the id any more), so
+ *   nothing publishes under it again. A trashed note keeps its share id, so
+ *   restoring it publishes the copy again under the same link; its copy is
+ *   taken down a second time once the move has landed, which catches a
+ *   republish another device started between the first take-down and the
+ *   move (see `revokeShare`).
+ * - Waiting republishes and second take-downs live in memory: a reload
+ *   forgets them. A note restored (or a pull-queued republish) whose sync
+ *   failed before the reload stays down until the note next changes and
+ *   syncs; a second take-down forgotten leaves only the first.
  */
 export interface ShareLinks {
-  /** Notes a commit just landed; the shared ones among them are republished by the next `republish`. */
+  /** Notes a commit just landed; the next `republish` republishes the shared ones, or takes a trashed one's copy down again. */
   landed: (notebook: string, notes: readonly PushedNote[]) => void;
   /** Notes a pull just brought changed from the notebook (`records` as they were before it); the shared ones are republished by the next `republish`. */
   pulled: (notebook: string, records: readonly SyncRecord[], changes: readonly PullChange[]) => void;
@@ -46,6 +54,10 @@ export interface ShareLinks {
   ) => Promise<boolean>;
 }
 
+/** Whether `error` is the route answering with one of `codes`. */
+const failedWith = (error: unknown, ...codes: ApiErrorCode[]) =>
+  error instanceof RemoteError && codes.some((code) => code === error.code);
+
 const shareOf = (text: string | undefined) => (text === undefined ? null : readNote(text).share);
 
 /** Share ids the notes outside the Trash still carry, once a change is made: their links stay up. */
@@ -61,28 +73,49 @@ function liveShares(notes: Iterable<{ path: string; text: string }>): Set<string
 export function createShareLinks(store: DeviceStore, remote: Remote): ShareLinks {
   /** Note ids waiting to be republished, by notebook. */
   const pending = new Map<string, Set<string>>();
+  /** Share ids of trashed notes whose move landed, waiting for their second take-down, by notebook. */
+  const trashed = new Map<string, Set<string>>();
 
-  function wait(notebook: string, id: string) {
-    let ids = pending.get(notebook);
-    if (!ids) pending.set(notebook, (ids = new Set()));
-    ids.add(id);
+  function add(map: Map<string, Set<string>>, notebook: string, value: string) {
+    let values = map.get(notebook);
+    if (!values) map.set(notebook, (values = new Set()));
+    values.add(value);
   }
+  const wait = (notebook: string, id: string) => add(pending, notebook, id);
 
-  /** Takes down every copy in `shares`. A copy that belongs to another notebook isn't this one's to take down. */
-  async function takeDown(ref: NotebookRef, shares: Iterable<string>) {
+  /**
+   * Takes down every copy in `shares`; `forGood` the ones no note carries any more. A copy that belongs to another
+   * notebook isn't this one's to take down.
+   */
+  async function takeDown(ref: NotebookRef, shares: Iterable<string>, forGood: ReadonlySet<string> = new Set()) {
     for (const share of new Set(shares)) {
       try {
-        await remote.revokeShare(ref, share);
+        await remote.revokeShare(ref, share, { forGood: forGood.has(share) });
       } catch (error) {
-        if (error instanceof RemoteError && error.code === "forbidden") continue;
+        if (failedWith(error, "forbidden")) continue;
         throw error;
       }
     }
   }
 
+  /** The share ids of `leaving` that no note in `remaining` carries, in the Trash or out of it. */
+  function goneForGood(leaving: readonly string[], remaining: Iterable<{ text: string }>): Set<string> {
+    const carried = new Set<string>();
+    for (const note of remaining) {
+      const share = shareOf(note.text);
+      if (share) carried.add(share);
+    }
+    return new Set(leaving.filter((share) => !carried.has(share)));
+  }
+
   return {
     landed: (notebook, notes) => {
-      for (const note of notes) if (readNote(note.text).share) wait(notebook, note.id);
+      for (const note of notes) {
+        const share = readNote(note.text).share;
+        if (!share) continue;
+        if (isTrashPath(note.path)) add(trashed, notebook, share);
+        else wait(notebook, note.id);
+      }
     },
 
     pulled: (notebook, records, changes) => {
@@ -97,25 +130,46 @@ export function createShareLinks(store: DeviceStore, remote: Remote): ShareLinks
     },
 
     republish: async (notebook, ref) => {
-      const ids = pending.get(notebook);
-      if (!ids || ids.size === 0) return;
-      const records = new Map(store.sync.records(notebook).map((record) => [record.id, record]));
       let failure: unknown;
+      const down = trashed.get(notebook);
+      if (down && down.size > 0) {
+        // Restored again meanwhile, its copy goes back up below instead.
+        const live = liveShares(store.sync.records(notebook).filter((record) => !record.deleted));
+        for (const share of [...down]) {
+          if (live.has(share)) {
+            down.delete(share);
+            continue;
+          }
+          try {
+            await takeDown(ref, [share]);
+            down.delete(share);
+          } catch (error) {
+            failure ??= error;
+          }
+        }
+      }
+      const ids = pending.get(notebook);
+      if (!ids || ids.size === 0) {
+        if (failure !== undefined) throw failure;
+        return;
+      }
+      const records = new Map(store.sync.records(notebook).map((record) => [record.id, record]));
       for (const id of [...ids]) {
         const record = records.get(id);
         // Gone, edited again since (its next push republishes it), no longer shared, or in the Trash (its copy
         // was taken down on the way there, and goes back up when it is restored): nothing to publish now.
-        if (!record || record.dirty || isTrashPath(record.path) || !readNote(record.text).share) {
+        const share = record && readNote(record.text).share;
+        if (!record || record.dirty || isTrashPath(record.path) || !share) {
           ids.delete(id);
           continue;
         }
         try {
-          await remote.publishShare(ref, record.path);
+          await remote.publishShare(ref, record.path, share);
           ids.delete(id);
         } catch (error) {
           // The member stopped sharing while this sync was on its way (the link stays down), or this deployment
           // can't publish share links at all (the share dialog says so): either way, nothing is left to do.
-          if (error instanceof RemoteError && (error.code === "revoked" || error.code === "sharing_unavailable")) ids.delete(id);
+          if (failedWith(error, "revoked", "sharing_unavailable")) ids.delete(id);
           else failure ??= error;
         }
       }
@@ -135,11 +189,10 @@ export function createShareLinks(store: DeviceStore, remote: Remote): ShareLinks
           wait(notebook, record.id);
         }
       }
-      const live = liveShares(records.filter((record) => !record.deleted));
-      await takeDown(
-        ref,
-        leaving.filter((share) => !live.has(share)),
-      );
+      const remaining = records.filter((record) => !record.deleted);
+      const live = liveShares(remaining);
+      const down = leaving.filter((share) => !live.has(share));
+      await takeDown(ref, down, goneForGood(down, remaining));
     },
 
     beforePull: async (_notebook, ref, records, changes) => {
@@ -161,7 +214,7 @@ export function createShareLinks(store: DeviceStore, remote: Remote): ShareLinks
       const live = liveShares(final.values());
       const down = leaving.filter((share) => !live.has(share));
       if (down.length === 0) return false;
-      await takeDown(ref, down);
+      await takeDown(ref, down, goneForGood(down, final.values()));
       return true;
     },
   };

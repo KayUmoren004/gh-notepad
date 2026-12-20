@@ -15,4 +15,4 @@ This deviates from spec #1 and ticket #22, which said "a pending owner invitatio
 
 - An invitation to a notebook the owner tagged by hand, or whose description they changed, neither lets a pending invitee in nor appears in the app's invitations. The invitee can still accept it on github.com, after which the topic decides as for any accepted invitation.
 - Taking someone off `ALLOWED_GITHUB_USERS` ends their session at their next request after the redeploy. Cancelling the invitation that let someone in, or removing them from the notebook they joined, ends theirs within an hour.
-- When GitHub can't answer the hourly check, the member is not signed out; the next request asks again.
+- When GitHub can't answer the hourly check, the member is not signed out (the gate fails open); it is asked again five minutes later, not at every request, so a GitHub that is rate limiting or struggling isn't asked more often.

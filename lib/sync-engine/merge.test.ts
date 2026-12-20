@@ -21,7 +21,7 @@ describe("merging a note changed on this device and in its notebook", () => {
     const device = `${frontmatter("2024-01-02T00:00:00.000Z")}Alpha, from the device\n\nBravo\n\nCharlie\n`;
     const remote = `${frontmatter("2024-01-03T00:00:00.000Z")}Alpha, from the notebook\n\nBravo\n\nCharlie\n`;
 
-    expect(mergeNote(device, base, remote)).toEqual({ conflict: true });
+    expect(mergeNote(device, base, remote)).toEqual({ conflict: true, text: device });
   });
 
   it("is clean when both made the same change", () => {

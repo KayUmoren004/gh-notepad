@@ -138,6 +138,8 @@ const REFRESH_AHEAD_MS = 30 * 60 * 1000;
  * at two or so GitHub requests per member per interval.
  */
 const ACCESS_RECHECK_MS = 60 * 60 * 1000;
+/** How long after GitHub couldn't answer that check it is asked again: soon, but not at every request (ADR 0005). */
+const ACCESS_RETRY_MS = 5 * 60 * 1000;
 /** How long a refresh is shared with requests that carry the same refresh token: those that arrived together. */
 const SHARED_REFRESH_MS = 60 * 1000;
 /** Refreshes in flight or just done in this server process, by the refresh token they spent. */
@@ -337,8 +339,9 @@ export function createAuth({ appUrl, sessionSecret, access, github, now = Date.n
       if (!(error instanceof GitHubError)) throw error;
       // GitHub no longer takes the token: the member signs in again, as with any other route.
       if (error.status === 401) return "ended";
-      // GitHub couldn't answer: that is no reason to sign anyone out. Asked again at the next request.
-      return session;
+      // GitHub couldn't answer: that is no reason to sign anyone out. Asked again in a few minutes, not at every
+      // request, so a rate limit isn't made worse: stamped as if checked that long short of the hour.
+      return { ...session, accessCheckedAt: now() - ACCESS_RECHECK_MS + ACCESS_RETRY_MS };
     }
   }
 }

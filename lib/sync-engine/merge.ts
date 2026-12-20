@@ -5,15 +5,21 @@ import { readNote, writeNote, type NoteChanges, type NoteFields } from "@/lib/no
 export type MergeOutcome =
   /** Both sides' changes, joined. */
   | { conflict: false; text: string }
-  /** Both changed the same lines: the merge needs a person (the device's version stays, see `reconcile`). */
-  | { conflict: true };
+  /**
+   * Both changed the same lines: the merge needs a person. `text` is the
+   * device's version, which stays (see `reconcile`), with the frontmatter
+   * merged all the same.
+   */
+  | { conflict: true; text: string };
 
 /**
  * Line-based three-way merge of `device` and `remote`, two versions of
  * `base` (the version both sides last agreed on). Only overlapping edits
  * to the body are a conflict. Frontmatter is merged field by field: a
  * field the device didn't change follows the notebook, so `updated`
- * stamps set on both sides never make a conflict of their own.
+ * stamps set on both sides never make a conflict of their own, and a share
+ * link given or stopped, or a trashed date set or cleared, on another device
+ * survives an edit made here meanwhile.
  */
 export function mergeNote(device: string, base: string, remote: string): MergeOutcome {
   if (device === remote) return { conflict: false, text: device };
@@ -21,16 +27,17 @@ export function mergeNote(device: string, base: string, remote: string): MergeOu
   if (remote === base) return { conflict: false, text: device };
 
   const [ours, agreed, theirs] = [device, base, remote].map(readNote);
-  const body = mergeLines(ours.body, agreed.body, theirs.body);
-  if (body === null) return { conflict: true };
-
-  const followsRemote = (field: "tags" | "created" | "updated") =>
-    sameField(ours[field], agreed[field]) && !sameField(theirs[field], agreed[field]);
+  const followsRemote = (field: MergedField) => sameField(ours[field], agreed[field]) && !sameField(theirs[field], agreed[field]);
   const meta: NoteChanges = {
     tags: followsRemote("tags") ? theirs.tags : null,
     created: followsRemote("created") ? theirs.created : null,
     updated: followsRemote("updated") ? theirs.updated : null,
+    // An empty value removes the key: the notebook stopped sharing, or restored the note.
+    share: followsRemote("share") ? (theirs.share ?? "") : null,
+    trashed: followsRemote("trashed") ? (theirs.trashed ?? "") : null,
   };
+  const body = mergeLines(ours.body, agreed.body, theirs.body);
+  if (body === null) return { conflict: true, text: writeNote(device, meta) };
   return { conflict: false, text: writeNote(device, { ...meta, body }) };
 }
 
@@ -45,7 +52,9 @@ function mergeLines(ours: string, base: string, theirs: string): string | null {
   return lines.join("\n");
 }
 
-function sameField(a: NoteFields["tags" | "created" | "updated"], b: typeof a): boolean {
+type MergedField = "tags" | "created" | "updated" | "share" | "trashed";
+
+function sameField(a: NoteFields[MergedField], b: typeof a): boolean {
   if (Array.isArray(a) || Array.isArray(b)) {
     return Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((tag, index) => tag === b[index]);
   }

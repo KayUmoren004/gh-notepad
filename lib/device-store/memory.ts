@@ -156,13 +156,22 @@ export function createDeviceMemory(
     for (const listener of [...listeners]) listener();
   }
 
-  /** Publishes the notes under `keys` and marks them to be written (or deleted, once gone from memory). */
+  /**
+   * Publishes the notes under `keys` and marks them to be written (or deleted, once gone from memory). A conflict
+   * notice whose copy is among them and is gone, or in the Trash, goes too: there is nothing left for it to open.
+   */
   function changed(keys: Iterable<string>, { edit = false, folders: foldersChanged = false } = {}) {
     const list = [...keys];
     for (const key of list) {
       if (entries.has(key)) queues.notes.put(key);
       else queues.notes.remove(key, key);
     }
+    dropConflicts(
+      list.filter((key) => {
+        const row = entries.get(key)?.row;
+        return conflicts.has(key) && (!row || row.deleted || isTrashPath(row.path));
+      }),
+    );
     publish(list, edit ? 1 : 0, { folders: foldersChanged });
     schedule();
   }

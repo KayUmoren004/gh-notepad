@@ -117,10 +117,10 @@ export function createFixtureRemote(state: UiState): Remote {
       return { status: "committed", commit: commit.sha, blobs: written };
     },
     storeAttachment: async (_notebook, { bytes }) => fixtureSha(`attachment ${bytes.size} ${Math.random()}`),
-    publishShare: async (_notebook, path) => {
-      const id = fixtureSha(path).slice(0, 22);
-      return { id, url: new URL(`/dev/share`, globalThis.location?.origin ?? "http://localhost").toString() };
-    },
+    publishShare: async (_notebook, _path, id) => ({
+      id,
+      url: new URL(`/dev/share`, globalThis.location?.origin ?? "http://localhost").toString(),
+    }),
     revokeShare: async () => {},
 
     listNotebooks: async () => [...notebooks.values()].map(asRemoteNotebook),
