@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { readNote, TRASH_RETENTION_MS } from "@/lib/notebook-format";
 import { newShareId } from "@/lib/share";
-import { readSharedFile, readSharedNote, SHARE_NOTE_FILE } from "@/lib/share/server";
+import { readSharedFile, readSharedNote } from "@/lib/share/server";
 import { createMemoryShareStore, type ShareStore } from "@/lib/share-store";
 import type { Timers } from "@/lib/sync-engine";
 import { createWorld, type Device, type World } from "@/test/devices";
@@ -17,20 +17,18 @@ const pngBytes = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a
 /** The published note, as the public page reads it. */
 const publishedNote = (world: World, id: string) => readSharedNote(world.shareStore, id);
 
-/** A store whose first write fails, as a Blob outage would. */
-function failingOnce(): ShareStore {
+/** A memory store whose writes fail, as in a Blob outage, while `down` says so. */
+function failingStore(): ShareStore & { down: boolean } {
   const store = createMemoryShareStore();
-  let failed = false;
-  return {
+  const failing = {
     ...store,
-    write: async (key, file, condition) => {
-      if (!failed) {
-        failed = true;
-        throw new Error("The share store is down");
-      }
-      return store.write(key, file, condition);
+    down: false,
+    write: async (...args: Parameters<ShareStore["write"]>) => {
+      if (failing.down) throw new Error("The share store is down");
+      return store.write(...args);
     },
   };
+  return failing;
 }
 
 describe("share links in sync", () => {
@@ -66,7 +64,7 @@ describe("share links in sync", () => {
     expect(laptop.store.note(id)).toMatchObject({ share, synced: true });
 
     // The copy holds this note and nothing else: no other note, no frontmatter, no app URL.
-    const copy = new TextDecoder().decode((await readSharedFile(world.shareStore, share, SHARE_NOTE_FILE))?.bytes);
+    const copy = JSON.stringify(await publishedNote(world, share));
     expect(copy).not.toContain("Secret plans");
     expect(copy).not.toContain(id);
     expect(copy).not.toMatch(/tags|created|share:/);
@@ -129,7 +127,8 @@ describe("share links in sync", () => {
   });
 
   it("reports a publish that failed and does it with the next sync", async () => {
-    const world = createWorld({ shareStore: failingOnce() });
+    const store = failingStore();
+    const world = createWorld({ shareStore: store });
     const laptop = await world.signIn(member);
     const id = laptop.store.createNote();
     laptop.store.rename(id, "Flaky");
@@ -137,7 +136,9 @@ describe("share links in sync", () => {
     const share = newShareId();
     laptop.store.setShare(id, share);
 
+    store.down = true;
     await expect(laptop.sync()).rejects.toThrow();
+    store.down = false;
     expect(laptop.engine.getStatus().state).not.toBe("idle");
     // The note itself landed: only the publishing is outstanding.
     expect(readNote(world.github.files(member, notebook)["Flaky.md"]).share).toBe(share);
@@ -296,17 +297,8 @@ describe("share links of notes that leave", () => {
   it("takes a link still up for a trashed note down when the Trash purges it", async () => {
     // A republish on the phone lands between the laptop's take-down and its move to the Trash, and the second
     // take-down that would catch it fails, then is forgotten when the laptop's app is reopened.
-    const store = createMemoryShareStore();
-    let failing = false;
-    const world = createWorld({
-      shareStore: {
-        ...store,
-        write: async (key, file, condition) => {
-          if (failing) throw new Error("The share store is down");
-          return store.write(key, file, condition);
-        },
-      },
-    });
+    const store = failingStore();
+    const world = createWorld({ shareStore: store });
     const timers = clock();
     const laptop = await world.signIn(member, { timers });
     const { id, share } = await publishedFrom(laptop, "Old");
@@ -320,10 +312,10 @@ describe("share links of notes that leave", () => {
     const trashing = laptop.sync();
     await moving.reached;
     await phone.sync();
-    failing = true;
+    store.down = true;
     moving.release();
     await expect(trashing).rejects.toThrow();
-    failing = false;
+    store.down = false;
     expect(world.github.files(member, notebook)[".trash/Old.md"]).toBeDefined();
     expect(await publishedNote(world, share)).not.toBeNull();
     const reopened = await laptop.reopen();
@@ -359,28 +351,19 @@ describe("share links of notes that leave", () => {
   });
 
   it("leaves the note in the notebook when its link can't be taken down, and does both with the next sync", async () => {
-    const store = createMemoryShareStore();
-    let down = false;
-    const world = createWorld({
-      shareStore: {
-        ...store,
-        write: async (key, file, condition) => {
-          if (down) throw new Error("The share store is down");
-          return store.write(key, file, condition);
-        },
-      },
-    });
+    const store = failingStore();
+    const world = createWorld({ shareStore: store });
     const laptop = await world.signIn(member);
     const { id, share } = await publishedFrom(laptop, "Stubborn");
 
-    down = true;
+    store.down = true;
     laptop.store.trashNote(id);
     laptop.store.deleteNoteForever(id);
     await expect(laptop.sync()).rejects.toThrow();
     expect(world.github.files(member, notebook)["Stubborn.md"]).toBeDefined();
     expect(await publishedNote(world, share)).not.toBeNull();
 
-    down = false;
+    store.down = false;
     await laptop.sync();
     expect(world.github.files(member, notebook)["Stubborn.md"]).toBeUndefined();
     expect(await publishedNote(world, share)).toBeNull();
@@ -518,9 +501,21 @@ describe("a republish in flight on another device when a note leaves", () => {
     await reading.reached;
     await leave(laptop, id);
     reading.release();
-    await syncing.catch(() => {});
-    return { world, laptop, phone, id, share };
+    const synced = await syncing.then(
+      () => true,
+      () => false,
+    );
+    return { world, laptop, phone, id, share, synced };
   }
+
+  it("doesn't report a republish that lost to the link being taken down as a failed sync", async () => {
+    const { phone, synced } = await raceRepublish(async (laptop, id) => {
+      laptop.store.trashNote(id);
+      await laptop.sync();
+    });
+    expect(synced).toBe(true);
+    expect(phone.engine.getStatus().state).toBe("idle");
+  });
 
   it("keeps the copy of a note moved to the Trash down", async () => {
     const { world, laptop, phone, id, share } = await raceRepublish(async (laptop, id) => {
@@ -615,6 +610,36 @@ describe("share links of notes that leave while another device edits them", () =
 });
 
 describe("share links no note carries any more", () => {
+  it("keeps the link of a note restored on another device while this one deleted it for good: the delete loses, the link stays", async () => {
+    const world = createWorld();
+    const laptop = await world.signIn(member);
+    const { id, share } = await publishedFrom(laptop, "Wanted");
+    laptop.store.trashNote(id);
+    await laptop.sync();
+    const phone = await world.signIn(member);
+    await phone.sync();
+
+    // The laptop deletes the note for good; while its commit is on its way, the phone restores it and syncs.
+    laptop.store.deleteNoteForever(id);
+    const committing = world.holdGitHub((request) => request.method === "PATCH" && request.url.includes("/git/refs/"));
+    const deleting = laptop.sync();
+    await committing.reached;
+    expect(await publishedNote(world, share)).toBeNull();
+    phone.store.restoreNote(id);
+    await phone.sync();
+    committing.release();
+    await deleting;
+
+    // The restore won: the note is back on the laptop, still shared, and its link is up.
+    expect(world.github.files(member, notebook)["Wanted.md"]).toBeDefined();
+    expect(laptop.store.note(id)).toMatchObject({ share, synced: true });
+    expect(await publishedNote(world, share)).toMatchObject({ title: "Wanted" });
+    laptop.store.editBody(id, "Wanted, edited after the restore\n");
+    await laptop.sync();
+    expect((await publishedNote(world, share))?.html).toContain("edited after the restore");
+    expect(laptop.engine.getStatus().state).toBe("idle");
+  });
+
   it("stops the link of a note deleted on github.com while this device edited it: the edit comes back unshared", async () => {
     const world = createWorld();
     const laptop = await world.signIn(member);
