@@ -62,9 +62,12 @@ export function SyncIndicator({ note, className }: { note: Note; className?: str
   const { label, detail, tone } = indicate(note, saving, status);
 
   return (
+    // `data-saved` is the note's saved state as it is, without the label's lingering: whether its latest edits are
+    // stored on this device (what the end-to-end specs wait on before reloading).
     <p
       role="status"
       title={detail}
+      data-saved={note.saved}
       className={cn("flex min-w-0 items-center gap-2 text-xs text-muted-foreground", className)}
     >
       <span
