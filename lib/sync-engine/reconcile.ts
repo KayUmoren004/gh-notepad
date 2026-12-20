@@ -2,6 +2,17 @@ import type { AgreedVersion, PullChange, SyncRecord } from "@/lib/device-store";
 import { folderOfPath, isTrashPath, notePath, readNote, titleOfPath, uniqueTitle, writeNote } from "@/lib/notebook-format";
 import { mergeNote } from "./merge";
 
+/** `readNote`, remembering each text it has read: one pull reads each file's frontmatter several times. */
+type Read = (text: string) => ReturnType<typeof readNote>;
+function rememberingReads(): Read {
+  const read = new Map<string, ReturnType<typeof readNote>>();
+  return (text) => {
+    let fields = read.get(text);
+    if (fields === undefined) read.set(text, (fields = readNote(text)));
+    return fields;
+  };
+}
+
 /** A note file as the notebook has it at the commit being pulled. */
 export type RemoteNote = AgreedVersion;
 
@@ -71,30 +82,31 @@ export function reconcile(
 ): Reconciliation {
   const changes = new Map<string, Extract<PullChange, { device: unknown }> | Extract<PullChange, { remove: true }>>();
   const unmerged: { record: SyncRecord; path: string; remote: RemoteNote }[] = [];
-  const pairs = matchNotes(records, remote);
-  const keepers = shareKeepers(pairs);
+  const read = rememberingReads();
+  const pairs = matchNotes(records, remote, read);
+  const keepers = shareKeepers(pairs, read);
   const matched = new Set(pairs.flatMap(({ record }) => (record ? [record.id] : [])));
   const known = new Set(records.map((record) => record.id));
 
   for (const { file, record } of pairs) {
     if (!record) {
       const free = (candidate: string) => !known.has(candidate) && !changes.has(candidate);
-      const id = readNote(file.text).id;
+      const id = read(file.text).id;
       const fallback = ids.fallback(file.path);
       const key = id && free(id) ? id : free(fallback) ? fallback : ids.random();
-      changes.set(key, { id: key, base: file, device: { path: file.path, text: withoutCopiedShare(file, file.text, keepers) } });
+      changes.set(key, { id: key, base: file, device: { path: file.path, text: withoutCopiedShare(file, file.text, keepers, read) } });
       continue;
     }
 
     const unchanged = record.base && record.base.sha === file.sha && record.base.path === file.path;
     if (unchanged) {
       // A note deleted here stays deleted: its deletion goes out with the next push.
-      const text = withoutCopiedShare(file, record.text, keepers);
+      const text = withoutCopiedShare(file, record.text, keepers, read);
       if (text !== record.text && !record.deleted) changes.set(record.id, { id: record.id, base: file, device: { path: record.path, text } });
       continue;
     }
     if (!record.dirty) {
-      changes.set(record.id, { id: record.id, base: file, device: { path: file.path, text: withoutCopiedShare(file, file.text, keepers) } });
+      changes.set(record.id, { id: record.id, base: file, device: { path: file.path, text: withoutCopiedShare(file, file.text, keepers, read) } });
     } else {
       const renamedHere = record.base !== null && record.path !== record.base.path;
       const path = renamedHere || record.base === null ? record.path : file.path;
@@ -102,7 +114,7 @@ export function reconcile(
       let text = merge?.text ?? record.text;
       // Renamed here while the notebook moved it to the Trash, it stays out of the Trash: no date of being trashed either.
       if (!isTrashPath(path) && readNote(text).trashed !== null) text = writeNote(text, { trashed: "" });
-      changes.set(record.id, { id: record.id, base: file, device: { path, text: withoutCopiedShare(file, text, keepers) } });
+      changes.set(record.id, { id: record.id, base: file, device: { path, text: withoutCopiedShare(file, text, keepers, read) } });
       if (merge?.conflict) unmerged.push({ record, path, remote: file });
     }
   }
@@ -135,7 +147,7 @@ const byPath = (a: RemoteNote, b: RemoteNote) => (a.path < b.path ? -1 : a.path 
  * Each note is matched once, so a second file carrying the same id (a copy
  * made outside the app) is a note of its own.
  */
-function matchNotes(records: readonly SyncRecord[], remote: readonly RemoteNote[]) {
+function matchNotes(records: readonly SyncRecord[], remote: readonly RemoteNote[], read: Read) {
   const byId = new Map(records.map((record) => [record.id, record]));
   const byBasePath = new Map(records.flatMap((record) => (record.base ? [[record.base.path, record] as const] : [])));
   const matches = new Map<RemoteNote, SyncRecord>();
@@ -147,11 +159,11 @@ function matchNotes(records: readonly SyncRecord[], remote: readonly RemoteNote[
   };
   for (const file of remote) {
     const record = byBasePath.get(file.path);
-    if (record?.base && readNote(record.base.text).id === readNote(file.text).id) match(file, record);
+    if (record?.base && read(record.base.text).id === read(file.text).id) match(file, record);
   }
   const sorted = [...remote].sort(byPath);
   for (const file of sorted) {
-    const id = readNote(file.text).id;
+    const id = read(file.text).id;
     if (id) match(file, byId.get(id));
   }
   for (const file of sorted) match(file, byBasePath.get(file.path));
@@ -166,12 +178,12 @@ function matchNotes(records: readonly SyncRecord[], remote: readonly RemoteNote[
  * one does, none keeps it, so a copy never publishes under a link given out
  * for another note.
  */
-function shareKeepers(pairs: readonly { file: RemoteNote; record: SyncRecord | undefined }[]) {
+function shareKeepers(pairs: readonly { file: RemoteNote; record: SyncRecord | undefined }[], read: Read) {
   const carriers = new Map<string, { path: string; known: boolean }[]>();
   for (const { file, record } of pairs) {
-    const share = readNote(file.text).share;
+    const share = read(file.text).share;
     if (!share) continue;
-    const known = record !== undefined && readNote(record.text).share === share;
+    const known = record !== undefined && read(record.text).share === share;
     carriers.set(share, [...(carriers.get(share) ?? []), { path: file.path, known }]);
   }
   const keepers = new Set<string>();
@@ -184,9 +196,9 @@ function shareKeepers(pairs: readonly { file: RemoteNote; record: SyncRecord | u
 }
 
 /** `text` (the device's text of `file`) without the share id `file` carries, when `file` doesn't keep it (`shareKeepers`). */
-function withoutCopiedShare(file: RemoteNote, text: string, keepers: ReadonlySet<string>) {
-  const share = readNote(file.text).share;
-  if (!share || keepers.has(file.path) || readNote(text).share !== share) return text;
+function withoutCopiedShare(file: RemoteNote, text: string, keepers: ReadonlySet<string>, read: Read) {
+  const share = read(file.text).share;
+  if (!share || keepers.has(file.path) || read(text).share !== share) return text;
   return writeNote(text, { share: "" });
 }
 
