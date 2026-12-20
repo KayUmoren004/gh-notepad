@@ -24,7 +24,11 @@ import type { PushedNote } from "./batches";
  *   pull's removal has already landed, so its link is stopped at once; a
  *   push's is only taken down before the commit, and stopped once the push
  *   has landed and still no note carries the id, because a push that loses
- *   to another device's restore brings the note back. A link a note still
+ *   to another device's restore brings the note back. A pull that takes a
+ *   copied share id out of every note carrying it (`reconcile`) stops the
+ *   link at once too, before that removal is pushed: should this device never
+ *   push it, a device that knew the note as shared shows it shared with its
+ *   link stopped (README, Known limits). A link a note still
  *   carries in the Trash is only taken down: restoring the note publishes the
  *   same link again.
  * - A trashed note's link is taken down a second time once the move has
