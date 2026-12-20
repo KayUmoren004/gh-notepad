@@ -52,22 +52,36 @@ function DialogContent({
   className,
   children,
   showCloseButton = true,
+  ref,
   ...props
 }: DialogPrimitive.Popup.Props & { showCloseButton?: boolean }) {
   // Only where Base UI picks the initial focus: the first focusable element, which this looks for too.
   const ownFocus = props.initialFocus !== undefined;
-  const typeAhead = React.useCallback(
+  const popupRef = React.useCallback(
     (popup: HTMLDivElement | null) => {
       const field = popup && !ownFocus ? initialTextField(popup) : null;
-      if (popup && field) return claimTypeAhead(field, popup);
+      const release = popup && field ? claimTypeAhead(field, popup) : undefined;
+      // The caller's ref gets the popup too.
+      let detach: (() => void) | undefined;
+      if (typeof ref === "function") {
+        const cleanup = ref(popup);
+        detach = typeof cleanup === "function" ? cleanup : () => void ref(null);
+      } else if (ref) {
+        ref.current = popup;
+        detach = () => void (ref.current = null);
+      }
+      return () => {
+        release?.();
+        detach?.();
+      };
     },
-    [ownFocus],
+    [ownFocus, ref],
   );
   return (
     <DialogPortal>
       <DialogOverlay />
       <DialogPrimitive.Popup
-        ref={typeAhead}
+        ref={popupRef}
         data-slot="dialog-content"
         className={cn(
           "fixed top-1/2 left-1/2 z-50 flex w-[calc(100%-2rem)] max-w-sm -translate-x-1/2 -translate-y-1/2 flex-col gap-4 rounded-xl bg-background p-4 ring-1 ring-foreground/10 outline-none",

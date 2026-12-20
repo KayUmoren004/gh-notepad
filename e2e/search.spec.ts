@@ -171,6 +171,18 @@ test("keys typed the moment a dialog opens from the palette go into its field, n
     await expect(text).toBeFocused();
   }
 
+  // A dialog that doesn't open on a text field is left to Base UI, which focuses its first button.
+  await text.click();
+  await page.keyboard.press("ControlOrMeta+k");
+  await page.keyboard.type("publish");
+  await expect(paletteOf(page).getByRole("option", { name: "Share", exact: true })).toHaveAttribute("aria-selected", "true");
+  await page.keyboard.press("Enter");
+  const share = page.getByRole("dialog", { name: "Share" });
+  await expect(share.getByRole("button", { name: "Create link" })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(share).toBeHidden();
+  await expect(text).toHaveText("Lasts longest outdoors.");
+  await expect(text).toBeFocused();
 });
 
 test("arrow keys and Enter typed the moment the palette opens act on its results, not the note", async ({ page, signInAs, fakeGitHub, isMobile }, testInfo) => {
