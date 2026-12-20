@@ -375,6 +375,75 @@ describe("which note a file is, after changes made outside the app", () => {
     expect(readNote(files["A.md"])).toMatchObject({ id: a, body: "A\n" });
     expect(readNote(files["B.md"]).body).toBe("B\nEdited here\n");
   });
+
+  it("keeps each note where it was when a file's id is edited on github.com to the id of a note that sorts after it", async () => {
+    const { world, laptop, ids: [a, b], text } = await synced("A", "B");
+    world.github.commitFiles(member, notebook, { message: "Edit id", files: { "A.md": text("A.md").replace(`id: ${a}`, `id: ${b}`) } });
+    laptop.store.editBody(a, "A\nEdited here\n");
+
+    await laptop.sync();
+
+    expect(laptop.store.note(a)).toMatchObject({ path: "A.md", body: "A\nEdited here\n", synced: true });
+    expect(laptop.store.note(b)).toMatchObject({ path: "B.md", body: "B\n", synced: true });
+    expect([...laptop.store.getState().notes.values()].map((note) => note.title).sort()).toEqual(["A", "B", "README"]);
+    const files = world.github.files(member, notebook);
+    expect(readNote(files["A.md"]).body).toBe("A\nEdited here\n");
+    expect(readNote(files["B.md"])).toMatchObject({ id: b, body: "B\n" });
+  });
+
+  describe("a file with no id", () => {
+    /** A notebook whose files were written on github.com without frontmatter, synced to a laptop. */
+    async function plain(files: Record<string, string>) {
+      const world = createWorld();
+      world.github.addRepo({ owner: member, name: notebook, files });
+      const laptop = await world.signIn(member);
+      await laptop.sync();
+      const at = (path: string) => [...laptop.store.getState().notes.values()].filter((note) => note.path === path);
+      const idAt = (path: string) => {
+        const [note] = at(path);
+        if (!note) throw new Error(`No note at ${path}`);
+        return note.id;
+      };
+      return { world, laptop, at, idAt };
+    }
+
+    it("merges an edit made on github.com with an unsynced edit made here, without a conflict copy", async () => {
+      const { world, laptop, idAt } = await plain({ "Plain.md": "One\nTwo\nThree\n" });
+      const id = idAt("Plain.md");
+      world.github.commitFiles(member, notebook, { message: "Edit on github.com", files: { "Plain.md": "One on github.com\nTwo\nThree\n" } });
+      laptop.store.editBody(id, "One\nTwo\nThree here\n");
+
+      await laptop.sync();
+
+      expect(laptop.store.note(id)).toMatchObject({ path: "Plain.md", body: "One on github.com\nTwo\nThree here\n", synced: true });
+      expect([...laptop.store.getState().notes.values()].map((note) => note.title).sort()).toEqual(["Plain"]);
+      expect(readNote(world.github.files(member, notebook)["Plain.md"])).toMatchObject({ id, body: "One on github.com\nTwo\nThree here\n" });
+    });
+
+    it("keeps two such files apart, each edit with its own note", async () => {
+      const { world, laptop, idAt } = await plain({ "A.md": "A\n", "B.md": "B\n" });
+      const [a, b] = [idAt("A.md"), idAt("B.md")];
+      world.github.commitFiles(member, notebook, { message: "Edit on github.com", files: { "A.md": "A on github.com\n", "B.md": "B on github.com\n" } });
+
+      await laptop.sync();
+
+      expect(laptop.store.note(a)).toMatchObject({ path: "A.md", body: "A on github.com\n", synced: true });
+      expect(laptop.store.note(b)).toMatchObject({ path: "B.md", body: "B on github.com\n", synced: true });
+      expect([...laptop.store.getState().notes.values()].map((note) => note.title).sort()).toEqual(["A", "B"]);
+    });
+
+    it("renamed on github.com becomes a new note, and the note at its old path leaves", async () => {
+      const { world, laptop, at, idAt } = await plain({ "A.md": "A\n" });
+      const a = idAt("A.md");
+      world.github.commitFiles(member, notebook, { message: "Rename on github.com", files: { "A.md": null, "B.md": "A\n" } });
+
+      await laptop.sync();
+
+      expect(laptop.store.note(a)).toBeUndefined();
+      expect(at("B.md")).toEqual([expect.objectContaining({ body: "A\n", synced: true })]);
+      expect([...laptop.store.getState().notes.values()].map((note) => note.title)).toEqual(["B"]);
+    });
+  });
 });
 
 describe("what a sync costs", () => {
