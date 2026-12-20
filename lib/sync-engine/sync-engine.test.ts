@@ -443,6 +443,27 @@ describe("which note a file is, after changes made outside the app", () => {
       expect(at("B.md")).toEqual([expect.objectContaining({ body: "A\n", synced: true })]);
       expect([...laptop.store.getState().notes.values()].map((note) => note.title)).toEqual(["B"]);
     });
+
+    it("renamed on another device, follows the rename rather than a new file at its old path", async () => {
+      const { world, laptop, idAt } = await plain({ "A.md": "A\n" });
+      const phone = await world.signIn(member);
+      await phone.sync();
+      const a = idAt("A.md");
+      phone.store.rename(a, "B");
+      await phone.sync();
+      world.github.commitFiles(member, notebook, { message: "Add on github.com", files: { "A.md": "Brand new\n" } });
+      laptop.store.editBody(a, "A\nEdited here\n");
+
+      await laptop.sync();
+
+      expect(laptop.store.note(a)).toMatchObject({ path: "B.md", body: "A\nEdited here\n", synced: true });
+      const others = [...laptop.store.getState().notes.values()].filter((note) => note.id !== a);
+      expect(others).toEqual([expect.objectContaining({ path: "A.md", body: "Brand new\n", synced: true })]);
+      const files = world.github.files(member, notebook);
+      expect(Object.keys(files).sort()).toEqual(["A.md", "B.md"]);
+      expect(files["A.md"]).toBe("Brand new\n");
+      expect(readNote(files["B.md"])).toMatchObject({ id: a, body: "A\nEdited here\n" });
+    });
   });
 });
 
