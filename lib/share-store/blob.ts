@@ -22,19 +22,34 @@ import { ShareStoreConflict, type ShareStore, type WriteCondition } from "./stor
  *   a version (`ifMatch: ""` would be no condition at all).
  * - `list` is never used: the SDK says nothing about how soon it shows a write
  *   or a delete, and nothing here needs it.
+ * - Every call has a time limit (`timeoutMs`): the SDK retries some failures
+ *   up to ten times with backoff, which could hold a route for minutes.
  *
- * What the SDK doesn't state (atomic `ifMatch`, the two ETag sources agreeing
- * once normalised, deleting a missing key, private access) is checked against
- * the real store by `npm run check:share-store` before a release (ADR 0006).
+ * What the SDK doesn't state is checked against the real store by
+ * `npm run check:share-store`, required before turning sharing on, and again
+ * after any `@vercel/blob` upgrade; ADR 0006 lists what it checks.
  */
-export function createBlobShareStore({ token }: { token: string }): ShareStore {
-  const pathname = (key: string) => `shares/${key}`;
+export function createBlobShareStore({ token, timeoutMs = 15_000 }: { token: string; timeoutMs?: number }): ShareStore {
+  /**
+   * Runs one SDK call with the time limit. Aborted with a plain `abort()`: the
+   * SDK gives up at once on an `AbortError`, but goes on retrying after the
+   * `TimeoutError` that `AbortSignal.timeout` would give.
+   */
+  async function limited<T>(call: (options: { token: string; abortSignal: AbortSignal }) => Promise<T>): Promise<T> {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      return await call({ token, abortSignal: controller.signal });
+    } finally {
+      clearTimeout(timer);
+    }
+  }
 
   const store: ShareStore = {
     read: async (key) => {
       let result;
       try {
-        result = await get(pathname(key), { access: "private", token, useCache: false });
+        result = await limited((options) => get(blobPathname(key), { ...options, access: "private", useCache: false }));
       } catch (error) {
         if (error instanceof BlobNotFoundError) return null;
         throw error;
@@ -50,13 +65,15 @@ export function createBlobShareStore({ token }: { token: string }): ShareStore {
     write: async (key, file, condition: WriteCondition = {}) => {
       const { ifVersion } = condition;
       try {
-        const stored = await put(pathname(key), Buffer.from(file.bytes), {
-          access: "private",
-          token,
-          contentType: file.contentType,
-          addRandomSuffix: false,
-          ...(ifVersion === undefined ? { allowOverwrite: true } : ifVersion === null ? { allowOverwrite: false } : { ifMatch: ifVersion }),
-        });
+        const stored = await limited((options) =>
+          put(blobPathname(key), Buffer.from(file.bytes), {
+            ...options,
+            access: "private",
+            contentType: file.contentType,
+            addRandomSuffix: false,
+            ...(ifVersion === undefined ? { allowOverwrite: true } : ifVersion === null ? { allowOverwrite: false } : { ifMatch: ifVersion }),
+          }),
+        );
         return versionOf(stored.etag, key);
       } catch (error) {
         if (error instanceof BlobPreconditionFailedError) throw new ShareStoreConflict(key);
@@ -66,11 +83,14 @@ export function createBlobShareStore({ token }: { token: string }): ShareStore {
     },
 
     delete: async (keys) => {
-      if (keys.length > 0) await del(keys.map(pathname), { token });
+      if (keys.length > 0) await limited((options) => del(keys.map(blobPathname), options));
     },
   };
   return store;
 }
+
+/** Where the store keeps `key` in Vercel Blob; `npm run check:share-store` reaches its blobs there through the SDK. */
+export const blobPathname = (key: string) => `shares/${key}`;
 
 /** An ETag in one form, quoted and strong: `W/"tag"`, `"tag"` and `tag` are all `"tag"`. */
 function versionOf(etag: string | undefined, key: string): string {

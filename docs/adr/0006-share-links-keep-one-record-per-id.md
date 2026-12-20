@@ -27,10 +27,11 @@ That gives the guarantees share links need while relying only on what the store 
 
 ## What is assumed of Vercel Blob
 
-Read from `@vercel/blob` 2.9's type declarations and changelog; what they don't state is checked against the real store by `npm run check:share-store`, a required step of the release checklist and of any SDK upgrade:
+Read from `@vercel/blob` 2.9's type declarations and changelog; what they don't state is checked against the real store by `npm run check:share-store`, required before turning sharing on, and again after any `@vercel/blob` upgrade (release checklist):
 
 - Stated: `get` with `useCache: false` reads from origin storage, "guaranteeing the latest content"; `put` with `ifMatch` fails with `BlobPreconditionFailedError` (412) unless the blob still has that ETag; `allowOverwrite: false` refuses an existing blob; ETags are quoted as RFC 7232 has them.
-- Assumed, and checked by the script: `ifMatch` is checked atomically (of simultaneous writes over one version exactly one wins); the ETag `get` reads from the blob host's `ETag` header is the one `put` answers, once both are brought to one form (the adapter strips `W/` and quotes and quotes again, and treats a missing ETag as an error rather than no condition); a stale ETag is refused, also after the blob was deleted; deleting a missing key is fine; private blobs can't be fetched without the token; and what error a create over an existing blob throws (the adapter reads the key again on any failure instead of relying on it).
+- Assumed, and checked by the script: `ifMatch` is checked atomically (of simultaneous writes over one version exactly one wins); the ETag `get` reads from the blob host's `ETag` header is the one `put` answers, once both are brought to one form (the adapter strips `W/` and quotes and quotes again, and treats a missing ETag as an error rather than no condition); a stale ETag is refused, also after the blob was deleted; deleting a missing key is fine; private blobs can't be fetched without the token; and a create over an existing blob fails at once with a coded Blob error (the adapter reads the key again on any failure instead of relying on which, but an uncoded one is one the SDK retries). Every check must also finish within seconds.
+- Bounded: the SDK retries some failures up to ten times with backoff, which could hold a route for minutes, so every call the adapter makes has a time limit, aborted the way the SDK gives up on at once.
 - Not relied on: whether ETags are derived from the content (the nonce makes every record write's bytes new), and `list`.
 
 If Vercel Blob ever weakened read-after-write or atomic `ifMatch`, a take-down could be lost to a racing publish.

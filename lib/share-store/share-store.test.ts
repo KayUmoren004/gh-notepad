@@ -23,15 +23,33 @@ const blob = vi.hoisted(() => ({
   files: new Map<string, { bytes: Uint8Array<ArrayBuffer>; contentType: string; etag: string }>(),
   etags: 0,
   headerForm: (etag: string) => etag,
+  /** Every call hangs, as one the SDK keeps retrying does, until its `abortSignal` aborts it. */
+  stalled: false,
 }));
 vi.mock("@vercel/blob", async (importActual) => {
   const actual = await importActual<typeof import("@vercel/blob")>();
+  /**
+   * Hangs while `stalled`. As the SDK's request loop does, it gives up with
+   * `BlobRequestAbortedError` once the call's `abortSignal` aborts with an
+   * `AbortError`, and goes on retrying for any other reason (the
+   * `TimeoutError` of `AbortSignal.timeout`, say).
+   */
+  const answer = async ({ abortSignal }: { abortSignal?: AbortSignal }) => {
+    if (!blob.stalled) return;
+    await new Promise<void>((resolve) =>
+      abortSignal?.addEventListener("abort", () => {
+        if (abortSignal.reason instanceof DOMException && abortSignal.reason.name === "AbortError") resolve();
+      }),
+    );
+    throw new actual.BlobRequestAbortedError();
+  };
   return {
     ...actual,
     list: async () => {
       throw new Error("The share store must not list");
     },
-    put: async (pathname: string, body: Buffer, options: { contentType: string; allowOverwrite?: boolean; ifMatch?: string }) => {
+    put: async (pathname: string, body: Buffer, options: { contentType: string; allowOverwrite?: boolean; ifMatch?: string; abortSignal?: AbortSignal }) => {
+      await answer(options);
       const current = blob.files.get(pathname);
       if (options.ifMatch !== undefined && current?.etag !== options.ifMatch) throw new actual.BlobPreconditionFailedError();
       // Not one of the SDK's named errors: the store must tell this case apart without one.
@@ -40,7 +58,8 @@ vi.mock("@vercel/blob", async (importActual) => {
       blob.files.set(pathname, { bytes: new Uint8Array(body), contentType: options.contentType, etag });
       return { pathname, url: `https://store.example/${pathname}`, downloadUrl: "", contentType: options.contentType, contentDisposition: "", etag };
     },
-    get: async (pathname: string, options: { useCache?: boolean }) => {
+    get: async (pathname: string, options: { useCache?: boolean; abortSignal?: AbortSignal }) => {
+      await answer(options);
       if (options.useCache !== false) throw new Error("Reads must bypass the CDN cache");
       const file = blob.files.get(pathname);
       if (!file) return null;
@@ -51,7 +70,8 @@ vi.mock("@vercel/blob", async (importActual) => {
         blob: { contentType: file.contentType, etag: blob.headerForm(file.etag), size: file.bytes.length },
       };
     },
-    del: async (pathnames: string[]) => {
+    del: async (pathnames: string[], options: { abortSignal?: AbortSignal }) => {
+      await answer(options);
       for (const pathname of pathnames) blob.files.delete(pathname);
     },
   };
@@ -147,6 +167,22 @@ describe("the Vercel Blob share store, whatever form a read's ETag header takes"
     const store = createBlobShareStore({ token: "vercel_blob_rw_test" });
     await store.write("key", text("first"));
     await expect(store.read("key")).rejects.toThrow(/ETag/);
+  });
+});
+
+describe("the Vercel Blob share store, when the SDK keeps retrying", () => {
+  beforeEach(() => {
+    blob.files.clear();
+    blob.stalled = false;
+  });
+
+  it("gives up on a read, write or delete after its time limit instead of holding the route", async () => {
+    const store = createBlobShareStore({ token: "vercel_blob_rw_test", timeoutMs: 20 });
+    blob.stalled = true;
+    await expect(store.read("key")).rejects.toThrow();
+    await expect(store.write("key", text("first"))).rejects.toThrow();
+    await expect(store.delete(["key"])).rejects.toThrow();
+    blob.stalled = false;
   });
 });
 
