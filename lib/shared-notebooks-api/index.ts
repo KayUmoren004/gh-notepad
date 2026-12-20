@@ -169,7 +169,7 @@ export function createSharedNotebooksApi({ appUrl, activeSession, github }: Shar
     const { gitHub } = await signedIn(context);
 
     // Only invitations to notebooks are the app's to offer or accept: one to any other repository is left for
-    // github.com, so nothing unrelated is ever accepted from here (ADR 0004).
+    // github.com, so nothing unrelated is ever accepted from here (ADR 0005).
     const notebookInvitations = async () =>
       (await gitHub.listMyInvitations()).filter((invitation) => invitation.markedAsNotebook);
 

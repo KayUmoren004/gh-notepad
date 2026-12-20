@@ -318,7 +318,7 @@ export function createAuth({ appUrl, sessionSecret, access, github, now = Date.n
   }
 
   /**
-   * The access gate again (ADR 0004): `"ended"` for a member who no longer
+   * The access gate again (ADR 0005): `"ended"` for a member who no longer
    * passes it, the same session when nothing needed asking, or the session
    * stamped with when GitHub confirmed their invitation.
    */

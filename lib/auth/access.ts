@@ -28,7 +28,7 @@ function normalize(login: string): string {
  * Until an invitation is accepted GitHub shows the invitee the repository's
  * owner and description, not its topics, so a pending invitation counts when
  * its repository carries the description the app gives every notebook it
- * creates (ADR 0004). An accepted one counts when the member can open a
+ * creates (ADR 0005). An accepted one counts when the member can open a
  * notebook (topic-tagged) the owner owns.
  */
 export async function admittedByInvitation(github: SharedNotebooksGitHub, owner: string): Promise<boolean> {
