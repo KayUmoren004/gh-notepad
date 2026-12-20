@@ -314,7 +314,7 @@ Implement share links as **our own snapshots**:
 
 - On "Share", render the note's Markdown with its images copied out of `attachments/`.
 - Store the snapshot under a random 128-bit share ID in Vercel Blob. Use private access served through our route handler, or public access with `addRandomSuffix`.
-- Serve `/s/{id}` read-only with CDN caching. Revoke by deleting.
+- Serve `/s/{id}` read-only with CDN caching. Take a link down by deleting its copy.
 
 This avoids the `gist` scope, anonymous GitHub rate limits and the binary limitation. Use secret gists only if "the share must live in the user's GitHub account" is a hard requirement, and then host images separately.
 

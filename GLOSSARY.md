@@ -113,7 +113,7 @@ The unguessable part of a share link, kept in the note's frontmatter while the n
 _Avoid_: Token, slug
 
 **Published copy**:
-The snapshot of a shared note, with the attachments it shows, that a share link serves; it is replaced each time the note syncs.
+The copy of a shared note, with the attachments it shows, that a share link serves; it is replaced each time the note syncs.
 _Avoid_: Snapshot, export
 
 **Take down**:

@@ -25,7 +25,7 @@
  *   or no note carries the id any more), then removes the copy. Once it has
  *   returned nothing is served under the id, and no publish already on its way
  *   can bring the copy back. One notebook can never publish under, take down
- *   or stop another's id.
+ *   or stop another's id. A record that can't be read counts as stopped.
  * - `readSharedNote` and `readSharedFile` read what the record names, for the
  *   public page and its attachments.
  * - Neither the copy nor the page ever includes another note, the
