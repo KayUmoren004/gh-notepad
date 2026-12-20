@@ -29,7 +29,7 @@ import type { PushedNote } from "./batches";
  *   syncs; a second take-down forgotten leaves only the first.
  */
 export interface ShareLinks {
-  /** Notes a commit just landed; the shared ones among them are republished by the next `republish`. */
+  /** Notes a commit just landed; the next `republish` republishes the shared ones, or takes a trashed one's copy down again. */
   landed: (notebook: string, notes: readonly PushedNote[]) => void;
   /** Notes a pull just brought changed from the notebook (`records` as they were before it); the shared ones are republished by the next `republish`. */
   pulled: (notebook: string, records: readonly SyncRecord[], changes: readonly PullChange[]) => void;
