@@ -24,6 +24,8 @@
 export function claimTypeAhead(field: HTMLElement, popup: HTMLElement): () => void {
   if (popup.contains(document.activeElement)) return () => {};
   const claim = (event: KeyboardEvent) => {
+    // Its own key, sent again below: never claimed twice, even if the field couldn't take focus.
+    if (!event.isTrusted) return;
     if (event.isComposing || popup.contains(document.activeElement)) return;
     // Closed before focus ever came (Base UI keeps it mounted through its exit animation): the key is the page's.
     if (!popup.isConnected || popup.hasAttribute("data-closed")) return release();
