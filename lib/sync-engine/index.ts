@@ -65,3 +65,4 @@ export {
   type Timers,
 } from "./engine";
 export type { MigrationReport, SkippedFile } from "./migration";
+export type { StopOutcome } from "./share";

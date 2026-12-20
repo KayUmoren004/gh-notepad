@@ -52,6 +52,9 @@ import type { PushedNote } from "./batches";
  *   a device that still has the note (which removes it, and so stops the
  *   link).
  */
+/** What Stop sharing did: the link stopped, or left up because it belongs to another notebook. */
+export type StopOutcome = "stopped" | "other-notebook";
+
 export interface ShareLinks {
   /**
    * Stops sharing the note `noteId`: its link for good first, then the share
@@ -62,7 +65,7 @@ export interface ShareLinks {
    * leaving the note as it was, if the link couldn't be stopped for any other
    * reason (offline, or a member who can no longer change the notebook).
    */
-  stop: (noteId: string) => Promise<"stopped" | "other-notebook">;
+  stop: (noteId: string) => Promise<StopOutcome>;
   /** Notes a commit just landed; the next `afterPush` republishes the shared ones, or takes a trashed one's link down again. */
   landed: (notebook: string, notes: readonly PushedNote[]) => void;
   /** Notes a pull just brought changed from the notebook (`records` as they were before it); the shared ones are republished by the next `afterPush`. */
@@ -121,6 +124,9 @@ function inNotebook<V>(map: Map<string, V>, notebook: string, empty: () => V): V
   return value;
 }
 
+/** What waits for a landed push: a trashed note's second take-down, or a stop for a link no note carries. */
+type AfterLanding = "take-down" | "stop";
+
 export function createShareLinks(store: DeviceStore, remote: Remote): ShareLinks {
   /** Note ids waiting to be republished, by notebook. */
   const toRepublish = new Map<string, Set<string>>();
@@ -129,10 +135,10 @@ export function createShareLinks(store: DeviceStore, remote: Remote): ShareLinks
    * take-down (`take-down`), or a link the push left no note carrying
    * (`stop`, which also covers a take-down).
    */
-  const afterLanding = new Map<string, Map<string, "take-down" | "stop">>();
+  const afterLanding = new Map<string, Map<string, AfterLanding>>();
 
   const republishLater = (notebook: string, noteId: string) => inNotebook(toRepublish, notebook, () => new Set()).add(noteId);
-  function afterItLands(notebook: string, share: string, action: "take-down" | "stop") {
+  function afterItLands(notebook: string, share: string, action: AfterLanding) {
     const shares = inNotebook(afterLanding, notebook, () => new Map());
     if (shares.get(share) !== "stop") shares.set(share, action);
   }
@@ -227,10 +233,13 @@ export function createShareLinks(store: DeviceStore, remote: Remote): ShareLinks
       if (!note?.share) return "stopped";
       const ref = store.notebookRef(note.notebook);
       if (!ref) throw new Error("This notebook hasn't synced yet");
-      const outcome = await remote.takeDownShare(ref, note.share, { forGood: true }).then(
-        () => "stopped" as const,
-        (error: unknown) => (failedWith(error, "other_notebook") ? ("other-notebook" as const) : Promise.reject(error)),
-      );
+      let outcome: StopOutcome = "stopped";
+      try {
+        await remote.takeDownShare(ref, note.share, { forGood: true });
+      } catch (error) {
+        if (!failedWith(error, "other_notebook")) throw error;
+        outcome = "other-notebook";
+      }
       store.setShare(noteId, null);
       return outcome;
     },

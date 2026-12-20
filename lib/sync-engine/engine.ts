@@ -17,7 +17,7 @@ import { reconcileFolders } from "./folders";
 import { migrationUnits, planMigration, type MigrationReport, type PendingMigration } from "./migration";
 import { planPush } from "./push";
 import { reconcile, type RemoteNote } from "./reconcile";
-import { createShareLinks } from "./share";
+import { createShareLinks, type StopOutcome } from "./share";
 
 export type SyncStatus =
   /**
@@ -91,7 +91,7 @@ export interface SyncEngine {
    * from it) is left to that notebook: the id still leaves this note, and it
    * resolves `other-notebook` so the dialog can say the link is still up.
    */
-  stopSharing: (noteId: string) => Promise<"stopped" | "other-notebook">;
+  stopSharing: (noteId: string) => Promise<StopOutcome>;
   /**
    * Asks GitHub which notebooks the member can open before syncing, instead of
    * waiting for the periodic look: after creating one or accepting an
