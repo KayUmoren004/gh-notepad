@@ -27,7 +27,7 @@ import {
 } from "@/lib/notebook-format";
 import { ApiFailure, invalid, jsonBody, pathSegments, reply, routeHandler, type RouteContext } from "@/lib/route-kit";
 import { isShareId, shareUrl } from "@/lib/share";
-import { publishShare, takeDownShare } from "@/lib/share/server";
+import { carriedShareId, notebookKey, publishShare, takeDownShare, type NotebookKey } from "@/lib/share/server";
 import { shareStoreFromEnv, type ShareStore } from "@/lib/share-store";
 import {
   BLOBS_PER_REQUEST,
@@ -305,14 +305,16 @@ export function createNotebookApi({
       const body = await jsonBody(request);
       const notebook = await notebookRefOf(member, owner, repo, body.branch);
       const path = typeof body.path === "string" ? body.path : "";
-      // A tab from before the device named the id sends none: the id the note carries is meant.
-      const id = typeof body.id === "string" ? body.id : body.id === undefined ? null : "";
       if (!isSafePath(path) || !isNotePath(path)) throw invalid("Not a note");
-      if (id !== null && !isShareId(id)) throw invalid("Invalid share id");
+      if (body.id !== undefined && !(typeof body.id === "string" && isShareId(body.id))) throw invalid("Invalid share id");
       if (!shareStore) throw new ApiFailure<ApiErrorCode>(503, "sharing_unavailable", SHARING_UNAVAILABLE);
-      const notebookKey = String(await gitHub.repositoryId(notebook));
-      const outcome = await inShareStore(() => publishShare({ gitHub, notebook, notebookKey, path, id, store: shareStore }));
+      const key = await shareKeyOf(gitHub, notebook);
+      // A tab from before the device named the id sends none: the id the note carries is meant.
+      const id = typeof body.id === "string" ? body.id : await carriedShareId(gitHub, notebook, path);
+      if (id === null) throw invalid("The note isn't shared");
+      const outcome = await inShareStore(() => publishShare({ gitHub, notebook, notebookKey: key, path, id, store: shareStore }));
       if (outcome.status === "no-such-note") throw new ApiFailure<ApiErrorCode>(404, "not_found", "The notebook has no such note");
+      if (outcome.status === "taken-down") throw new ApiFailure<ApiErrorCode>(409, "taken_down", "The share link was taken down meanwhile");
       if (outcome.status === "not-shared") throw invalid("The note isn't shared");
       if (outcome.status === "other-notebook") throw otherNotebook();
       if (outcome.status === "stopped") throw new ApiFailure<ApiErrorCode>(410, "stopped", "Sharing was stopped for that link");
@@ -328,14 +330,24 @@ export function createNotebookApi({
       const forGood = body.forGood === true;
       // Without a share store nothing was ever published here: there is nothing to take down.
       if (!shareStore) return reply({ id } satisfies TakeDownShareResponse);
-      const notebookKey = String(await gitHub.repositoryId(notebook));
-      const outcome = await inShareStore(() => takeDownShare({ notebookKey, id, store: shareStore, forGood }));
+      const key = await shareKeyOf(gitHub, notebook);
+      const outcome = await inShareStore(() => takeDownShare({ notebookKey: key, id, store: shareStore, forGood }));
       if (outcome.status === "other-notebook") throw otherNotebook();
       const takenDown: TakeDownShareResponse = { id };
       return reply(takenDown);
     }
 
     throw new ApiFailure(404, "not_found", "No such route");
+  }
+
+  /**
+   * The key share links of `notebook` belong to (its repository id), if the
+   * member may change them: only a member who can push to the notebook may.
+   */
+  async function shareKeyOf(gitHub: MemberGitHub, notebook: NotebookRepository): Promise<NotebookKey> {
+    const { id, canPush } = await gitHub.repository(notebook);
+    if (!canPush) throw new ApiFailure<ApiErrorCode>(403, "forbidden", "Only a member who can change this notebook can change its share links");
+    return notebookKey(id);
   }
 
   /** A share store that can't be reached is reported as such, not as a crash; the device retries with its next sync. */

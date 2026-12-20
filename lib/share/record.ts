@@ -12,26 +12,37 @@ import { ShareStoreConflict, type ShareStore, type StoredFile } from "@/lib/shar
  *   no longer names them.
  */
 
-/** Where a share link stands. */
-export type ShareState =
-  /** The record names a published copy, which `/s/<id>` serves. */
-  | "published"
-  /** Taken down: nothing is served; the notebook may publish under the id again (its note was restored). */
-  | "taken-down"
-  /** Sharing stopped: nothing is served, and nothing is ever published under the id again. */
-  | "stopped";
+/**
+ * The notebook a share id belongs to, for good: GitHub's numeric id of its
+ * repository, which a rename or transfer doesn't change (`notebookKey`).
+ */
+export type NotebookKey = string & { readonly brand: "NotebookKey" };
+
+export const notebookKey = (repositoryId: number) => String(repositoryId) as NotebookKey;
 
 export interface ShareRecord {
-  /** The notebook the id belongs to, for good (`notebookKey`): only it may publish under the id or take it down. */
-  notebook: string;
-  state: ShareState;
+  /** Only this notebook may publish under the id or take it down. */
+  notebookKey: NotebookKey;
+  state:
+    /** The record names a published copy, which `/s/<id>` serves. */
+    | "published"
+    /** Taken down: nothing is served; the notebook may publish under the id again (its note was restored). */
+    | "taken-down"
+    /** Sharing stopped: nothing is served, and nothing is ever published under the id again. */
+    | "stopped";
   /** The published copy while `published`: its key, and its files' paths within it. `null` otherwise. */
   copy: { key: string; files: string[] } | null;
 }
 
-/** A share record and the version it was read at, for the conditional write that changes it. */
+/**
+ * A share record and the version it was read at, for the conditional write
+ * that changes it. A record that can't be read is `unreadable`: it still
+ * claims the id, which counts as stopped by no notebook (nothing is served
+ * under it, nothing is published under it again, and taking it down has
+ * nothing to do).
+ */
 export interface ReadRecord {
-  record: ShareRecord;
+  record: ShareRecord | "unreadable";
   version: string;
 }
 
@@ -62,9 +73,10 @@ const isRecordObject = (value: unknown): value is Record<string, unknown> => typ
 const isStringArray = (value: unknown): value is string[] => Array.isArray(value) && value.every((item) => typeof item === "string");
 
 function isShareRecord(value: unknown): value is ShareRecord {
-  if (!isRecordObject(value) || typeof value.notebook !== "string") return false;
+  if (!isRecordObject(value) || typeof value.notebookKey !== "string") return false;
   if (value.state !== "published" && value.state !== "taken-down" && value.state !== "stopped") return false;
-  if (value.copy === null) return value.state !== "published";
+  // A copy while published, and only then.
+  if (value.state !== "published") return value.copy === null;
   return isRecordObject(value.copy) && typeof value.copy.key === "string" && isStringArray(value.copy.files);
 }
 
@@ -73,18 +85,21 @@ export async function readRecord(store: ShareStore, id: string): Promise<ReadRec
   const file = await store.read(recordKey(id));
   if (!file) return null;
   const record = parseJson(file);
-  // A record that can't be read still claims the id: it is treated as stopped by a notebook nobody is.
-  if (!isShareRecord(record)) return { record: { notebook: "", state: "stopped", copy: null }, version: file.version };
-  return { record, version: file.version };
+  return { record: isShareRecord(record) ? record : "unreadable", version: file.version };
 }
 
 /**
  * Replaces the share record of `id`, if it is still the version `read` (or
  * still missing, for `null`). `false` when someone changed it meanwhile.
+ *
+ * Every write's bytes are new (a fresh `nonce`), though a record often comes
+ * back to the same fields (taken down, published, taken down again): the
+ * store promises a new version only for bytes the key never held, and a
+ * repeated version would let a write over a stale read through.
  */
 export async function replaceRecord(store: ShareStore, id: string, read: ReadRecord | null, record: ShareRecord): Promise<boolean> {
   try {
-    await store.write(recordKey(id), jsonFile(record), { ifVersion: read?.version ?? null });
+    await store.write(recordKey(id), jsonFile({ ...record, nonce: crypto.randomUUID() }), { ifVersion: read?.version ?? null });
     return true;
   } catch (error) {
     if (error instanceof ShareStoreConflict) return false;

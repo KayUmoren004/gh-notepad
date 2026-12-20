@@ -49,11 +49,12 @@ export interface MemberGitHub {
   /** The member's personal notebook (`<login>/my-notes`), created private with an initial commit if missing. */
   ensurePersonalNotebook: () => Promise<NotebookRef>;
   /**
-   * GitHub's numeric id of the notebook's repository: it stays the same when
-   * the repository is renamed or transferred, so it names the notebook for
-   * good (share links belong to it).
+   * GitHub's numeric id of the notebook's repository, which stays the same
+   * when the repository is renamed or transferred, so it names the notebook
+   * for good (share links belong to it); and whether the member may push to
+   * it (only then may they change its share links).
    */
-  repositoryId: (notebook: NotebookRepository) => Promise<number>;
+  repository: (notebook: NotebookRepository) => Promise<{ id: number; canPush: boolean }>;
   /**
    * The branch's head commit. With the `known` commit it is a conditional
    * request: an unchanged branch answers 304, which costs no rate limit.
@@ -174,10 +175,11 @@ export function memberGitHub(api: ApiCall, login: string): MemberGitHub {
       }
     },
 
-    repositoryId: async (notebook) => {
-      const id = (await getJson(repoPath(notebook))).id;
-      if (typeof id !== "number") throw new GitHubError("Unexpected repository response", 502);
-      return id;
+    repository: async (notebook) => {
+      const body = await getJson(repoPath(notebook));
+      if (typeof body.id !== "number") throw new GitHubError("Unexpected repository response", 502);
+      const permissions = asRecord(body.permissions);
+      return { id: body.id, canPush: permissions.push === true };
     },
 
     getHead: async (notebook, known) => {

@@ -1,6 +1,8 @@
+import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { newShareId } from "@/lib/share";
 import { readSharedNote } from "@/lib/share/server";
+import { createMemoryShareStore, ShareStoreConflict, type ShareStore } from "@/lib/share-store";
 import { createWorld, type Device, type World } from "@/test/devices";
 import { SHARED_NOTEBOOK } from "@/test/fake-github";
 
@@ -8,7 +10,7 @@ const member = "octo-member";
 const notebook = `/api/notebooks/${member}/my-notes`;
 
 /** A note in the member's notebook, synced, carrying share id `share`. */
-async function sharedNote(world: World, laptop: Device, title: string, share: string): Promise<string> {
+async function sharedNote(laptop: Device, title: string, share: string): Promise<string> {
   const id = laptop.store.createNote();
   laptop.store.rename(id, title);
   laptop.store.editBody(id, "# Hello\n\nThere.\n");
@@ -34,7 +36,7 @@ describe("the share routes", () => {
     const world = createWorld({ shareStore: null });
     const laptop = await world.signIn(member);
     const share = newShareId();
-    await sharedNote(world, laptop, "Trip", share);
+    await sharedNote(laptop, "Trip", share);
     // The note synced, and sync doesn't keep retrying a publish that can't happen here.
     expect(laptop.engine.getStatus().state).toBe("idle");
 
@@ -68,7 +70,7 @@ describe("the share routes", () => {
     const world = createWorld();
     const laptop = await world.signIn(member);
     const share = newShareId();
-    await sharedNote(world, laptop, "Trip notes", share);
+    await sharedNote(laptop, "Trip notes", share);
     // Taken down, as while the note was in the Trash: publishing puts it back up under the same id.
     expect((await takeDown(world, share, laptop)).status).toBe(200);
     expect(await publishedNote(world, share)).toBeNull();
@@ -89,7 +91,7 @@ describe("the share routes", () => {
     const id = laptop.store.createNote();
     laptop.store.rename(id, "Plain");
     const share = newShareId();
-    await sharedNote(world, laptop, "Shared", share);
+    await sharedNote(laptop, "Shared", share);
 
     const any = newShareId();
     expect((await publish(world, "../Plain.md", any, laptop)).status).toBe(400);
@@ -117,7 +119,7 @@ describe("the share routes", () => {
 
     // The member's notebook gets a note carrying the same id (copied in outside the app, say).
     const laptop = await world.signIn(member);
-    await sharedNote(world, laptop, "Mine", share);
+    await sharedNote(laptop, "Mine", share);
     expect(laptop.engine.getStatus().state).toBe("idle");
     expect((await publish(world, "Mine.md", share, laptop)).status).toBe(403);
     expect((await takeDown(world, share, laptop)).status).toBe(403);
@@ -130,7 +132,7 @@ describe("the share routes", () => {
     const world = createWorld({ members: [member, intruder] });
     const laptop = await world.signIn(member);
     const share = newShareId();
-    const id = await sharedNote(world, laptop, "Menu", share);
+    const id = await sharedNote(laptop, "Menu", share);
     laptop.store.trashNote(id);
     await laptop.sync();
     expect(await publishedNote(world, share)).toBeNull();
@@ -155,7 +157,7 @@ describe("the share routes", () => {
     const world = createWorld();
     const laptop = await world.signIn(member);
     const share = newShareId();
-    await sharedNote(world, laptop, "Taken down", share);
+    await sharedNote(laptop, "Taken down", share);
     expect(await publishedNote(world, share)).not.toBeNull();
 
     expect((await takeDown(world, "not-a-share-id", laptop)).status).toBe(400);
@@ -168,7 +170,7 @@ describe("the share routes", () => {
     const world = createWorld();
     const laptop = await world.signIn(member);
     const share = newShareId();
-    await sharedNote(world, laptop, "Stopped", share);
+    await sharedNote(laptop, "Stopped", share);
 
     expect((await stop(world, share, laptop)).status).toBe(200);
     const again = await publish(world, "Stopped.md", share, laptop);
@@ -181,7 +183,7 @@ describe("the share routes", () => {
     const world = createWorld();
     const laptop = await world.signIn(member);
     const share = newShareId();
-    await sharedNote(world, laptop, "Old tab", share);
+    await sharedNote(laptop, "Old tab", share);
 
     const response = await world.callApi(`${notebook}/share`, { method: "POST", as: laptop, body: { branch: "main", path: "Old tab.md" } });
     expect(response.status).toBe(201);
@@ -192,7 +194,7 @@ describe("the share routes", () => {
     const world = createWorld();
     const laptop = await world.signIn(member);
     const share = newShareId();
-    const id = await sharedNote(world, laptop, "Binned", share);
+    const id = await sharedNote(laptop, "Binned", share);
     laptop.store.trashNote(id);
     await laptop.sync();
 
@@ -214,6 +216,161 @@ describe("the share routes", () => {
     world.github.renameRepo(member, "trips", "journeys");
     expect((await world.callApi(at("journeys"), { method: "POST", as: laptop, body: { branch: "main", path: "Plan.md", id: share } })).status).toBe(201);
     expect((await world.callApi(at("journeys"), { method: "DELETE", as: laptop, body: { id: share } })).status).toBe(200);
+    expect(await publishedNote(world, share)).toBeNull();
+  });
+
+  it("refuse to let a member who can only read a notebook take its links down or publish them", async () => {
+    const reader = "octo-reader";
+    const world = createWorld({ members: [member, reader] });
+    const share = newShareId();
+    world.github.addRepo({ owner: member, name: "open-book", private: false, ...SHARED_NOTEBOOK, files: { "Plan.md": `---\nshare: ${share}\n---\nPlan\n` } });
+    const laptop = await world.signIn(member);
+    await laptop.sync();
+    const at = `/api/notebooks/${member}/open-book/share`;
+    expect((await world.callApi(at, { method: "POST", as: laptop, body: { branch: "main", path: "Plan.md", id: share } })).status).toBe(201);
+
+    const theirs = await world.signIn(reader);
+    expect((await world.callApi(at, { method: "DELETE", as: theirs, body: { id: share, forGood: true } })).status).toBe(403);
+    expect((await world.callApi(at, { method: "POST", as: theirs, body: { branch: "main", path: "Plan.md", id: share } })).status).toBe(403);
+    expect(await publishedNote(world, share)).toMatchObject({ title: "Plan" });
+  });
+});
+
+describe("the share routes against the share store", () => {
+  /** A memory store whose writes of a share record go through `onRecordWrite` first. */
+  function recordWritesThrough(onRecordWrite: (write: () => Promise<string>) => Promise<string>): ShareStore {
+    const store = createMemoryShareStore();
+    return {
+      ...store,
+      write: (key, file, condition) => {
+        const write = () => store.write(key, file, condition);
+        return key.endsWith("/share.json") ? onRecordWrite(write) : write();
+      },
+    };
+  }
+
+  it("never bring a taken-down link back with a publish that read the record before, though the record's fields come back the same", async () => {
+    // Versions that are the hash of the bytes, as a store with content-derived ETags gives.
+    const store = createMemoryShareStore();
+    const versions = new Map<string, string>();
+    const hashed: ShareStore = {
+      read: async (key) => {
+        const file = await store.read(key);
+        return file && { ...file, version: versions.get(key) ?? "" };
+      },
+      write: async (key, file, condition = {}) => {
+        if (condition.ifVersion !== undefined && condition.ifVersion !== (versions.get(key) ?? null)) throw new ShareStoreConflict(key);
+        await store.write(key, file);
+        const version = createHash("sha256").update(file.bytes).digest("hex");
+        versions.set(key, version);
+        return version;
+      },
+      delete: async (keys) => {
+        for (const key of keys) versions.delete(key);
+        await store.delete(keys);
+      },
+    };
+    const world = createWorld({ shareStore: hashed });
+    const laptop = await world.signIn(member);
+    const share = newShareId();
+    await sharedNote(laptop, "Menu", share);
+    expect((await takeDown(world, share, laptop)).status).toBe(200);
+
+    // A publish reads the taken-down record, then waits on the note; meanwhile the link goes up and down again.
+    const reading = world.holdGitHub((request) => request.method === "GET" && request.url.includes("/git/blobs/"));
+    const late = publish(world, "Menu.md", share, laptop);
+    await reading.reached;
+    expect((await publish(world, "Menu.md", share, laptop)).status).toBe(201);
+    expect((await takeDown(world, share, laptop)).status).toBe(200);
+    reading.release();
+
+    const answer = await late;
+    expect(answer.status).toBe(409);
+    expect(await answer.json()).toMatchObject({ error: "taken_down" });
+    expect(await publishedNote(world, share)).toBeNull();
+  });
+
+  it("publish when the store's client retried a switch whose answer was lost: the record names the new copy", async () => {
+    let lost = 0;
+    const world = createWorld({
+      shareStore: recordWritesThrough(async (write) => {
+        const version = await write();
+        // Every switch after the note's first publish lands, but its answer is lost; the client's retry is refused.
+        if (++lost >= 2) throw new ShareStoreConflict("share.json");
+        return version;
+      }),
+    });
+    const laptop = await world.signIn(member);
+    const share = newShareId();
+    const id = await sharedNote(laptop, "Menu", share);
+    laptop.store.editBody(id, "Menu, revised\n");
+    await laptop.sync();
+
+    expect(laptop.engine.getStatus().state).toBe("idle");
+    expect(await publishedNote(world, share)).toMatchObject({ html: "<p>Menu, revised</p>\n" });
+  });
+
+  it("publish again after losing a race to another publish, and give up with a 502 after losing every time", async () => {
+    const store = createMemoryShareStore();
+    let races = 0;
+    const world = createWorld({
+      shareStore: {
+        ...store,
+        write: async (key, file, condition) => {
+          // Another publish switches the record just before this one's conditional switch.
+          if (key.endsWith("/share.json") && condition?.ifVersion && races > 0) {
+            races--;
+            const current = await store.read(key);
+            if (current) await store.write(key, current);
+          }
+          return store.write(key, file, condition);
+        },
+      },
+    });
+    const laptop = await world.signIn(member);
+    const share = newShareId();
+    const id = await sharedNote(laptop, "Menu", share);
+    laptop.store.editBody(id, "Menu, revised\n");
+    await laptop.sync();
+
+    races = 1;
+    expect((await publish(world, "Menu.md", share, laptop)).status).toBe(201);
+    expect(await publishedNote(world, share)).toMatchObject({ html: "<p>Menu, revised</p>\n" });
+
+    races = 3;
+    const lost = await publish(world, "Menu.md", share, laptop);
+    expect(lost.status).toBe(502);
+    expect(await lost.json()).toMatchObject({ error: "share_store_unavailable" });
+    // What the other publishes left is still served.
+    expect(await publishedNote(world, share)).toMatchObject({ html: "<p>Menu, revised</p>\n" });
+  });
+
+  it("treat a share record that can't be read as stopped: nothing served, nothing published, and stopping it is done", async () => {
+    const store = createMemoryShareStore();
+    const world = createWorld({ shareStore: store });
+    const laptop = await world.signIn(member);
+    const share = newShareId();
+    await sharedNote(laptop, "Menu", share);
+    await store.write(`${share}/share.json`, { contentType: "application/json", bytes: new TextEncoder().encode("{not json") });
+
+    expect(await publishedNote(world, share)).toBeNull();
+    const again = await publish(world, "Menu.md", share, laptop);
+    expect(again.status).toBe(410);
+    expect(await again.json()).toMatchObject({ error: "stopped" });
+    expect((await takeDown(world, share, laptop)).status).toBe(200);
+    expect((await stop(world, share, laptop)).status).toBe(200);
+    expect(await publishedNote(world, share)).toBeNull();
+  });
+
+  it("serve nothing for a record that names a copy but isn't published", async () => {
+    const store = createMemoryShareStore();
+    const world = createWorld({ shareStore: store });
+    const laptop = await world.signIn(member);
+    const share = newShareId();
+    await sharedNote(laptop, "Menu", share);
+    const record = JSON.parse(new TextDecoder().decode((await store.read(`${share}/share.json`))?.bytes)) as Record<string, unknown>;
+    await store.write(`${share}/share.json`, { contentType: "application/json", bytes: new TextEncoder().encode(JSON.stringify({ ...record, state: "taken-down" })) });
+
     expect(await publishedNote(world, share)).toBeNull();
   });
 });

@@ -84,7 +84,9 @@ export interface ShareResponse {
  * `DELETE …/share`: takes the share link under `id` down: nothing is served
  * there once it answers. `forGood` stops sharing: nothing is published under
  * `id` again (a later `POST` answers 410 `stopped`). Without it the note's
- * notebook may publish under `id` again (a trashed note restored).
+ * notebook may publish under `id` again (a trashed note restored). Both
+ * `POST` and `DELETE` answer 403 `forbidden` for an id of another notebook's,
+ * and for a member who can't push to the notebook.
  */
 export interface TakeDownShareRequest {
   id: string;
@@ -132,7 +134,9 @@ export type ApiErrorCode =
   /** This deployment has no share store: share links can't be published here at all. */
   | "sharing_unavailable"
   /** Sharing under that share id was stopped: it is never published again. */
-  | "stopped";
+  | "stopped"
+  /** The share link was taken down (its note moved to the Trash) while the publish was on its way: nothing went up. */
+  | "taken_down";
 
 export interface ApiErrorBody {
   error: ApiErrorCode;

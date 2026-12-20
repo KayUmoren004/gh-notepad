@@ -6,13 +6,14 @@ import "server-only";
  * chunks: publishing, taking down, and reading what is published.
  */
 export {
+  carriedShareId,
   publishShare,
   readSharedFile,
   readSharedNote,
-  SHARE_NOTE_FILE,
   takeDownShare,
   type PublishedNote,
   type PublishOutcome,
   type ShareFile,
   type TakeDownOutcome,
 } from "./publish";
+export { notebookKey, type NotebookKey } from "./record";
