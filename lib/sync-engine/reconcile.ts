@@ -48,9 +48,16 @@ export interface Reconciliation {
  *   this device already had carrying it keeps it, wherever the copy sorts or
  *   is renamed to; the others come in without it and go back without it, like
  *   a conflict copy, so the link serves and follows one note. A device that
- *   had none of them carrying it takes it out of all of them (`shareKeepers`):
- *   the link is then stopped rather than risk publishing a copy under it.
- *   A note deleted here keeps its deletion either way.
+ *   had none of them carrying it, or more than one, takes it out of all of
+ *   them (`shareKeepers`): the link is then stopped rather than risk
+ *   publishing a copy under it. A note deleted here keeps its deletion either
+ *   way.
+ * - Two files new to this device carrying one note id (a copy made outside
+ *   the app): the first in path order takes the id, the other a fallback id.
+ *   On a device that pulls both fresh that can be the copy, so devices may
+ *   disagree on which file the id names, and an edit that later follows the
+ *   id can land in the copy's file rather than the original's; nothing is
+ *   lost.
  */
 export function reconcile(
   records: readonly SyncRecord[],
@@ -62,16 +69,16 @@ export function reconcile(
     random: () => string;
   },
 ): Reconciliation {
-  const byId = new Map(records.map((record) => [record.id, record]));
   const changes = new Map<string, Extract<PullChange, { device: unknown }> | Extract<PullChange, { remove: true }>>();
   const unmerged: { record: SyncRecord; path: string; remote: RemoteNote }[] = [];
   const pairs = matchNotes(records, remote);
   const keepers = shareKeepers(pairs);
-  const matched = new Set<string>();
+  const matched = new Set(pairs.flatMap(({ record }) => (record ? [record.id] : [])));
+  const known = new Set(records.map((record) => record.id));
 
   for (const { file, record } of pairs) {
     if (!record) {
-      const free = (candidate: string) => !byId.has(candidate) && !changes.has(candidate);
+      const free = (candidate: string) => !known.has(candidate) && !changes.has(candidate);
       const id = readNote(file.text).id;
       const fallback = ids.fallback(file.path);
       const key = id && free(id) ? id : free(fallback) ? fallback : ids.random();
@@ -79,7 +86,6 @@ export function reconcile(
       continue;
     }
 
-    matched.add(record.id);
     const unchanged = record.base && record.base.sha === file.sha && record.base.path === file.path;
     if (unchanged) {
       // A note deleted here stays deleted: its deletion goes out with the next push.
@@ -169,9 +175,9 @@ function shareKeepers(pairs: readonly { file: RemoteNote; record: SyncRecord | u
   }
   const keepers = new Set<string>();
   for (const notes of carriers.values()) {
-    const known = notes.filter((note) => note.known);
+    const knownCarriers = notes.filter((note) => note.known);
     if (notes.length === 1) keepers.add(notes[0].path);
-    else if (known.length === 1) keepers.add(known[0].path);
+    else if (knownCarriers.length === 1) keepers.add(knownCarriers[0].path);
   }
   return keepers;
 }
