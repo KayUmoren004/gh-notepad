@@ -117,6 +117,39 @@ describe("a note changed on two devices", () => {
     expect(again.engine.getConflicts()).toEqual([]);
   });
 
+  it("a conflict notice goes when its copy is moved to the Trash", async () => {
+    const world = createWorld();
+    const { laptop, phone, id } = await sharedNote(world, "Plan");
+    laptop.store.editBody(id, "Alpha, from the laptop\n\nBravo\n\nCharlie\n");
+    phone.store.editBody(id, "Alpha, from the phone\n\nBravo\n\nCharlie\n");
+    await laptop.sync();
+    await phone.sync();
+    const [conflict] = phone.engine.getConflicts();
+
+    phone.store.trashNote(conflict.copyId);
+    expect(phone.engine.getConflicts()).toEqual([]);
+    expect((await phone.reopen()).engine.getConflicts()).toEqual([]);
+  });
+
+  it("a conflict notice goes when another device deletes its copy", async () => {
+    const world = createWorld();
+    const { laptop, phone, id } = await sharedNote(world, "Plan");
+    laptop.store.editBody(id, "Alpha, from the laptop\n\nBravo\n\nCharlie\n");
+    phone.store.editBody(id, "Alpha, from the phone\n\nBravo\n\nCharlie\n");
+    await laptop.sync();
+    await phone.sync();
+    const [conflict] = phone.engine.getConflicts();
+
+    await laptop.sync();
+    laptop.store.trashNote(conflict.copyId);
+    laptop.store.deleteNoteForever(conflict.copyId);
+    await laptop.sync();
+    await phone.sync();
+    expect(phone.store.note(conflict.copyId)).toBeUndefined();
+    expect(phone.engine.getConflicts()).toEqual([]);
+    expect((await phone.reopen()).engine.getConflicts()).toEqual([]);
+  });
+
   it("a push that races another device's push succeeds after a retry, losing neither change", async () => {
     const world = createWorld();
     const { laptop, phone, id } = await sharedNote(world, "Plan");
