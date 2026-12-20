@@ -34,13 +34,19 @@ import type { PushedNote } from "./batches";
  *   meanwhile; this device puts it back up with the sync that pulls the
  *   restore.
  * - A share id that belongs to another notebook (a note copied in from it
- *   outside the app) is that notebook's to publish and take down: it is left
- *   alone here.
- * - Waiting republishes, second take-downs and stops live in memory, so a
- *   reload forgets them. What that costs: a republish forgotten leaves the
- *   link down (or out of date) until the note next changes and syncs. A
- *   second take-down forgotten leaves only the first. A stop forgotten leaves
- *   the link taken down, never served.
+ *   outside the app), or a notebook the member can only read, is left alone
+ *   here: that notebook's members keep its links in step. Only Stop sharing
+ *   says so (`stop`).
+ * - Waiting republishes, and what waits for a push to land (second
+ *   take-downs and stops), live in memory, so a reload forgets them. What
+ *   that costs: a republish forgotten leaves the link down (or out of date)
+ *   until the note next changes and syncs. A second take-down forgotten
+ *   leaves only the first. A stop forgotten usually leaves the link taken
+ *   down; but a republish on another device that read the note at head
+ *   before the deletion landed can have put it back up after the take-down,
+ *   and then it is served, with no note carrying it, until the next pull of
+ *   a device that still has the note (which removes it, and so stops the
+ *   link).
  */
 export interface ShareLinks {
   /**
