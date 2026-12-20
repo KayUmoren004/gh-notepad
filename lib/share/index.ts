@@ -14,12 +14,14 @@
  *   or stopped. Every change to it is a conditional write, so the guarantees
  *   below rest only on the store's read-after-write on one key and its
  *   conditional writes, never on listing.
+ * - `notebookKey` names a notebook for good, from its repository id.
  * - `publishShare` reads the note at its notebook's head on GitHub, renders
  *   it, copies the attachments it uses under a fresh copy key and switches the
  *   record to that copy, unless the record changed since the publish read it
  *   (never for a note in the Trash, an id of another notebook's, or a stopped
- *   one). A publish only ever removes the copy it wrote, or the one it
- *   replaced.
+ *   one). Losing to a take-down it answers `taken-down` and nothing goes up;
+ *   losing to another publish it starts again. A publish only ever removes
+ *   the copy it wrote, or the one it replaced.
  * - `takeDownShare` switches the record to taken down (restorable: the note
  *   moved to the Trash) or, `forGood`, to stopped (the member stopped sharing,
  *   or no note carries the id any more), then removes the copy. Once it has
@@ -32,9 +34,9 @@
  *   frontmatter, or a private attachment URL.
  * - `sharePath` and `shareUrl` name the public page.
  *
- * Publishing, taking down and reading are server-only and live in a second
- * entry file, `lib/share/server.ts`, which server code imports by path; this
- * file is safe for the client (the share dialog makes ids here).
+ * `notebookKey`, publishing, taking down and reading are server-only and live
+ * in a second entry file, `lib/share/server.ts`, which server code imports by
+ * path; this file is safe for the client (the share dialog makes ids here).
  */
 export { renderShareHtml, type RenderedShare, type RenderOptions } from "./render";
 export { isShareId, newShareId } from "./share-id";

@@ -307,6 +307,32 @@ describe("the share routes against the share store", () => {
     expect(await publishedNote(world, share)).toMatchObject({ html: "<p>Menu, revised</p>\n" });
   });
 
+  it("publish again when the record vanished under a switch (removed from the store by hand): the copy is served", async () => {
+    const store = createMemoryShareStore();
+    let vanish = false;
+    const world = createWorld({
+      shareStore: {
+        ...store,
+        write: async (key, file, condition) => {
+          if (vanish && key.endsWith("/share.json") && condition?.ifVersion) {
+            vanish = false;
+            await store.delete([key]);
+          }
+          return store.write(key, file, condition);
+        },
+      },
+    });
+    const laptop = await world.signIn(member);
+    const share = newShareId();
+    const id = await sharedNote(laptop, "Menu", share);
+    laptop.store.editBody(id, "Menu, revised\n");
+    await laptop.sync();
+
+    vanish = true;
+    expect((await publish(world, "Menu.md", share, laptop)).status).toBe(201);
+    expect(await publishedNote(world, share)).toMatchObject({ html: "<p>Menu, revised</p>\n" });
+  });
+
   it("publish again after losing a race to another publish, and give up with a 502 after losing every time", async () => {
     const store = createMemoryShareStore();
     let races = 0;

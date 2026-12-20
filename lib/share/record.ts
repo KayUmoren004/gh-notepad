@@ -46,6 +46,9 @@ export interface ReadRecord {
   version: string;
 }
 
+/** The record `read` holds, or `null` when there is none or it can't be read (which `refusal` in `publish.ts` tells apart). */
+export const readable = (read: ReadRecord | null): ShareRecord | null => (read && read.record !== "unreadable" ? read.record : null);
+
 const recordKey = (id: string) => `${id}/share.json`;
 
 /** The store key of the file at `path` in the copy `copy` of share `id`. */
