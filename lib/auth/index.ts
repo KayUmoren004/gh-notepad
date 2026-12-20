@@ -18,7 +18,8 @@ import type { Member } from "./session";
  *   owner's notebooks (told apart by the app's description) or an accepted
  *   one. It reads invitations and never accepts them. It runs at sign-in and
  *   again inside `activeSession`: the allow list on every request, invitations
- *   at most once an hour per member.
+ *   at most once an hour per member, or five minutes after GitHub couldn't
+ *   answer that check (which signs no one out).
  * - `activeSession` is what route handlers act on: it refreshes an expiring
  *   token first, then applies the gate. `{ session: null, cookie }` means the
  *   session just ended (the member no longer passes) and `cookie` deletes it;

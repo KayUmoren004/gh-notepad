@@ -6,7 +6,9 @@
  *   frontmatter holding `id`, `tags`, `created`, `updated` and, while the
  *   note has a share link, `share`; while it is in the Trash, `trashed`.
  * - Reading and writing never disturb what they don't change: an unchanged
- *   note serialises to the original bytes.
+ *   note serialises to the original bytes. In `NoteChanges` a field left out
+ *   or `null` keeps what the file has, and an empty `share` or `trashed`
+ *   removes the key.
  * - A folder is a directory; one that holds no notes is kept by a `.gitkeep`
  *   (`folders.ts`). Folder names follow the rules of titles.
  * - The Trash is `.trash/`, mirroring original paths (`trash.ts`): a trashed
