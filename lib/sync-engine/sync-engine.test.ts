@@ -287,6 +287,96 @@ describe("changes made outside the app", () => {
   });
 });
 
+describe("which note a file is, after changes made outside the app", () => {
+  /** Notes with these titles synced from a laptop; each body is its title. */
+  async function synced(...titles: string[]) {
+    const world = createWorld();
+    const laptop = await world.signIn(member);
+    const ids = titles.map((title) => {
+      const id = laptop.store.createNote();
+      laptop.store.rename(id, title);
+      laptop.store.editBody(id, `${title}\n`);
+      return id;
+    });
+    await laptop.sync();
+    const files = world.github.files(member, notebook);
+    return { world, laptop, ids, text: (path: string) => files[path] };
+  }
+
+  it("follows two notes whose paths were swapped on github.com, keeping an unsynced edit with its note", async () => {
+    const { world, laptop, ids: [a, b], text } = await synced("A", "B");
+    world.github.commitFiles(member, notebook, { message: "Swap", files: { "A.md": text("B.md"), "B.md": text("A.md") } });
+    laptop.store.editBody(a, "A\nEdited here\n");
+
+    await laptop.sync();
+
+    expect(laptop.store.note(a)).toMatchObject({ path: "B.md", body: "A\nEdited here\n", synced: true });
+    expect(laptop.store.note(b)).toMatchObject({ path: "A.md", body: "B\n", synced: true });
+    const files = world.github.files(member, notebook);
+    expect(readNote(files["B.md"])).toMatchObject({ id: a, body: "A\nEdited here\n" });
+    expect(readNote(files["A.md"])).toMatchObject({ id: b, body: "B\n" });
+  });
+
+  it("follows a note renamed on github.com when a new note takes its old path", async () => {
+    const { world, laptop, ids: [a], text } = await synced("A");
+    world.github.commitFiles(member, notebook, { message: "Rename and add", files: { "A.md": "A new note\n", "B.md": text("A.md") } });
+    laptop.store.editBody(a, "A\nEdited here\n");
+
+    await laptop.sync();
+
+    expect(laptop.store.note(a)).toMatchObject({ path: "B.md", body: "A\nEdited here\n", synced: true });
+    const added = [...laptop.store.getState().notes.values()].find((note) => note.path === "A.md");
+    expect(added).toMatchObject({ body: "A new note\n", synced: true });
+    expect(added?.id).not.toBe(a);
+    const files = world.github.files(member, notebook);
+    expect(readNote(files["B.md"])).toMatchObject({ id: a, body: "A\nEdited here\n" });
+    expect(readNote(files["A.md"]).body).toBe("A new note\n");
+  });
+
+  it("keeps a note's identity and unsynced edit when a plain copy carrying its id sorts before it", async () => {
+    const { world, laptop, ids: [plan], text } = await synced("Plan");
+    world.github.commitFiles(member, notebook, { message: "Copy", files: { "Archive/Plan.md": text("Plan.md") } });
+    laptop.store.editBody(plan, "Plan\nEdited here\n");
+
+    await laptop.sync();
+
+    expect(laptop.store.note(plan)).toMatchObject({ path: "Plan.md", body: "Plan\nEdited here\n", synced: true });
+    const copy = [...laptop.store.getState().notes.values()].find((note) => note.path === "Archive/Plan.md");
+    expect(copy).toMatchObject({ body: "Plan\n", synced: true });
+    expect(copy?.id).not.toBe(plan);
+    expect(readNote(world.github.files(member, notebook)["Plan.md"])).toMatchObject({ id: plan, body: "Plan\nEdited here\n" });
+  });
+
+  it("follows a case-only rename made on github.com", async () => {
+    const { world, laptop, ids: [plan], text } = await synced("plan");
+    world.github.commitFiles(member, notebook, { message: "Capitalise", files: { "plan.md": null, "Plan.md": text("plan.md") } });
+    laptop.store.editBody(plan, "plan\nEdited here\n");
+
+    await laptop.sync();
+
+    expect(laptop.store.note(plan)).toMatchObject({ path: "Plan.md", body: "plan\nEdited here\n", synced: true });
+    expect([...laptop.store.getState().notes.values()].filter((note) => note.path.toLowerCase() === "plan.md")).toHaveLength(1);
+    const files = world.github.files(member, notebook);
+    expect(files["plan.md"]).toBeUndefined();
+    expect(readNote(files["Plan.md"])).toMatchObject({ id: plan, body: "plan\nEdited here\n" });
+  });
+
+  it("keeps each note where it was when a file's id is edited on github.com to another note's", async () => {
+    const { world, laptop, ids: [a, b], text } = await synced("A", "B");
+    world.github.commitFiles(member, notebook, { message: "Edit id", files: { "B.md": text("B.md").replace(`id: ${b}`, `id: ${a}`) } });
+    laptop.store.editBody(b, "B\nEdited here\n");
+
+    await laptop.sync();
+
+    expect(laptop.store.note(a)).toMatchObject({ path: "A.md", body: "A\n", synced: true });
+    expect(laptop.store.note(b)).toMatchObject({ path: "B.md", body: "B\nEdited here\n", synced: true });
+    expect([...laptop.store.getState().notes.values()].map((note) => note.title).sort()).toEqual(["A", "B", "README"]);
+    const files = world.github.files(member, notebook);
+    expect(readNote(files["A.md"])).toMatchObject({ id: a, body: "A\n" });
+    expect(readNote(files["B.md"]).body).toBe("B\nEdited here\n");
+  });
+});
+
 describe("what a sync costs", () => {
   it("makes one commit for everything changed since the last sync, with a readable message", async () => {
     const world = createWorld();

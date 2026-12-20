@@ -130,9 +130,10 @@ const byPath = (a: RemoteNote, b: RemoteNote) => (a.path < b.path ? -1 : a.path 
  * Each remote note of a pull with the device note it is, if any. A file still
  * at the path a note agreed on, carrying the id it carried then, is that note;
  * then, in path order, a file carrying a note's id is that note (renamed
- * elsewhere), and a file at a note's agreed path is that note. Each note is
- * matched once, so a second file carrying the same id (a copy made outside
- * the app) is a note of its own.
+ * elsewhere); only then is a file at a note's agreed path that note, so a new
+ * file at the old path of a note renamed elsewhere doesn't take its place.
+ * Each note is matched once, so a second file carrying the same id (a copy
+ * made outside the app) is a note of its own.
  */
 function matchNotes(records: readonly SyncRecord[], remote: readonly RemoteNote[]) {
   const byId = new Map(records.map((record) => [record.id, record]));
@@ -152,8 +153,8 @@ function matchNotes(records: readonly SyncRecord[], remote: readonly RemoteNote[
   for (const file of sorted) {
     const id = readNote(file.text).id;
     if (id) match(file, byId.get(id));
-    match(file, byBasePath.get(file.path));
   }
+  for (const file of sorted) match(file, byBasePath.get(file.path));
   return sorted.map((file) => ({ file, record: matches.get(file) }));
 }
 
