@@ -1,11 +1,12 @@
 import type { SharedNotebooksGitHub } from "@/lib/github-gateway";
+import { sameLogin } from "@/lib/notebook-format";
 
 /**
  * Who may sign in (ADR 0004): the owner and the logins in the allow list.
  * GitHub logins are case-insensitive; a leading `@` is tolerated.
  */
 export interface AccessList {
-  /** The owner's login, whose notebook invitations also let people in. */
+  /** The owner's login (trimmed, without `@`), whose notebook invitations also let people in. */
   owner: string;
   allows: (login: string) => boolean;
 }
@@ -15,6 +16,7 @@ export function accessList(owner: string, allowed: string = ""): AccessList {
   return { owner: owner.trim().replace(/^@/, ""), allows: (login) => logins.has(normalize(login)) };
 }
 
+/** A login as typed in the environment, ready for the set: trimmed, without `@`, lowercased as `sameLogin` compares. */
 function normalize(login: string): string {
   return login.trim().replace(/^@/, "").toLowerCase();
 }
@@ -29,10 +31,10 @@ function normalize(login: string): string {
  * owner and description, not its topics, so a pending invitation counts when
  * its repository carries the description the app gives every notebook it
  * creates (ADR 0005). An accepted one counts when the member can open a
- * notebook (topic-tagged) the owner owns.
+ * notebook (topic-tagged) the owner owns. `owner` is `AccessList.owner`.
  */
 export async function admittedByInvitation(github: SharedNotebooksGitHub, owner: string): Promise<boolean> {
-  const isOwner = (login: string) => normalize(login) === normalize(owner);
+  const isOwner = (login: string) => sameLogin(login, owner);
   const invitations = await github.listMyInvitations();
   if (invitations.some((invitation) => !invitation.expired && invitation.markedAsNotebook && isOwner(invitation.notebook.owner))) {
     return true;
