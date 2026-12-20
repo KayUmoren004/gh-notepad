@@ -22,6 +22,7 @@ import {
   isPersonalNotebook,
   isRepositoryName,
   isSafePath,
+  notebookId,
   type NotebookRepository,
 } from "@/lib/notebook-format";
 import { ApiFailure, invalid, jsonBody, pathSegments, reply, routeHandler, type RouteContext } from "@/lib/route-kit";
@@ -173,7 +174,7 @@ export function createNotebookApi({
   ): Promise<NotebookRepository> {
     if (!isAccountName(owner) || !isRepositoryName(repo)) throw invalid("Invalid notebook");
     if (isPersonalNotebook({ owner, repo }, session.member.login)) return { owner, repo };
-    const key = `${session.member.login}\u0000${owner}/${repo}`.toLowerCase();
+    const key = `${session.member.login.toLowerCase()}\u0000${notebookId(owner, repo)}`;
     if (confirmed.has(key)) return { owner, repo };
     const notebook = await gitHub.findNotebook({ owner, repo });
     if (!notebook) throw new ApiFailure(404, "not_found", "No such notebook");
