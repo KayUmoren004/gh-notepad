@@ -125,21 +125,32 @@ describe("access after sign-in", () => {
     expect(phone.engine.getStatus()).toEqual({ state: "signed-out" });
   });
 
-  it("goes on when GitHub can't answer the check, asking again at the next request", async () => {
+  it("goes on when GitHub can't answer the check, asking again a few minutes later rather than at every request", async () => {
     const { world, advance } = clockedWorld();
     world.github.addRepo(notebook);
     world.github.invite(owner, "book-club", stranger);
     const phone = await world.signIn(stranger);
+    await phone.sync();
     advance(HOUR + 1);
 
     world.failGitHub((request) => new URL(request.url).pathname === "/user/repository_invitations");
-    const failed = await world.callApi("/api/notebooks", { as: phone });
-    expect(failed.status).toBe(200);
-    // Not stamped as checked: the next request asks again, and GitHub answers this time.
-    expect(invitationChecks(world)).toBe(1);
+    await phone.sync();
+    expect(phone.engine.getStatus().state).toBe("idle");
+    const afterFailure = invitationChecks(world);
 
-    const retried = await world.callApi("/api/notebooks", { as: phone });
-    expect(retried.status).toBe(200);
-    expect(invitationChecks(world)).toBe(2);
+    // Not asked again at once: a GitHub that is struggling (or rate limiting) isn't asked twice as often.
+    await phone.sync();
+    advance(4 * 60 * 1000);
+    await phone.sync();
+    expect(invitationChecks(world)).toBe(afterFailure);
+
+    advance(2 * 60 * 1000);
+    await phone.sync();
+    expect(phone.engine.getStatus().state).toBe("idle");
+    expect(invitationChecks(world)).toBe(afterFailure + 1);
+    // GitHub answered this time: the next check is an hour from now.
+    advance(30 * 60 * 1000);
+    await phone.sync();
+    expect(invitationChecks(world)).toBe(afterFailure + 1);
   });
 });
