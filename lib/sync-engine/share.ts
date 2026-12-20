@@ -52,9 +52,6 @@ import type { PushedNote } from "./batches";
  *   a device that still has the note (which removes it, and so stops the
  *   link).
  */
-/** What Stop sharing did: the link stopped, or left up because it belongs to another notebook. */
-export type StopOutcome = "stopped" | "other-notebook";
-
 export interface ShareLinks {
   /**
    * Stops sharing the note `noteId`: its link for good first, then the share
@@ -97,6 +94,9 @@ export interface ShareLinks {
     changes: readonly PullChange[],
   ) => Promise<boolean>;
 }
+
+/** What Stop sharing did (`ShareLinks.stop`): the link stopped, or left up because it belongs to another notebook. */
+export type StopOutcome = "stopped" | "other-notebook";
 
 /** Whether `error` is the route answering with one of `codes`. */
 const failedWith = (error: unknown, ...codes: ApiErrorCode[]) =>
@@ -195,7 +195,7 @@ export function createShareLinks(store: DeviceStore, remote: Remote): ShareLinks
     }
     await forEachThenThrow(shares, async ([share, action]) => {
       if (action === "stop" && !carried.has(share)) await stopLink(ref, share);
-      // A stop also covers a take-down: skipped because a note in the Trash carries the id, it still takes it down.
+      // A stop skipped because a note in the Trash still carries the id still takes the link down.
       else if (!live.has(share)) await takeDown(ref, share);
       shares.delete(share);
     });
