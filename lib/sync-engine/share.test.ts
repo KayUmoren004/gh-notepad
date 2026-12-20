@@ -352,3 +352,114 @@ describe("share links of notes that leave", () => {
     expect(await publishedNote(world, share)).toBeNull();
   });
 });
+
+describe("share links of notes edited on another device meanwhile", () => {
+  /** A note synced to `laptop` and a phone, then edited on the phone without syncing. */
+  async function editedOnPhone(world: World, laptop: Device, title: string) {
+    const id = laptop.store.createNote();
+    laptop.store.rename(id, title);
+    laptop.store.editBody(id, `${title}\n\nFirst line\n`);
+    await laptop.sync();
+    const phone = await world.signIn(member);
+    await phone.sync();
+    phone.store.editBody(id, `${title}\n\nFirst line\nAdded on the phone\n`);
+    return { id, phone };
+  }
+
+  it("keeps the share link a note was given on another device when its edit merges in", async () => {
+    const world = createWorld();
+    const laptop = await world.signIn(member);
+    const { id, phone } = await editedOnPhone(world, laptop, "Plans");
+
+    const share = newShareId();
+    laptop.store.setShare(id, share);
+    await laptop.sync();
+    expect(await publishedNote(world, share)).not.toBeNull();
+
+    await phone.sync();
+    await laptop.sync();
+
+    expect(readNote(world.github.files(member, notebook)["Plans.md"])).toMatchObject({ share, body: expect.stringContaining("Added on the phone") });
+    expect(laptop.store.note(id)).toMatchObject({ share, synced: true });
+    expect(phone.store.note(id)).toMatchObject({ share, synced: true });
+    expect((await publishedNote(world, share))?.html).toContain("Added on the phone");
+  });
+
+  it("keeps a link stopped on another device stopped when an edit merges in", async () => {
+    const world = createWorld();
+    const laptop = await world.signIn(member);
+    const id = laptop.store.createNote();
+    laptop.store.rename(id, "Plans");
+    laptop.store.editBody(id, "Plans\n\nFirst line\n");
+    const share = newShareId();
+    laptop.store.setShare(id, share);
+    await laptop.sync();
+    const phone = await world.signIn(member);
+    await phone.sync();
+    phone.store.editBody(id, "Plans\n\nFirst line\nAdded on the phone\n");
+
+    const revoked = await world.callApi(`/api/notebooks/${member}/${notebook}/share`, { method: "DELETE", as: laptop, body: { id: share, forGood: true } });
+    expect(revoked.status).toBe(200);
+    laptop.store.setShare(id, null);
+    await laptop.sync();
+
+    await phone.sync();
+    await laptop.sync();
+
+    expect(readNote(world.github.files(member, notebook)["Plans.md"])).toMatchObject({ share: null, body: expect.stringContaining("Added on the phone") });
+    expect(phone.store.note(id)).toMatchObject({ share: null, synced: true });
+    expect(laptop.store.note(id)).toMatchObject({ share: null, synced: true });
+    expect(await publishedNote(world, share)).toBeNull();
+  });
+
+  it("keeps the share link a note was given on another device when its edit conflicts", async () => {
+    const world = createWorld();
+    const laptop = await world.signIn(member);
+    const { id, phone } = await editedOnPhone(world, laptop, "Plans");
+
+    const share = newShareId();
+    laptop.store.setShare(id, share);
+    laptop.store.editBody(id, "Plans\n\nFirst line\nAdded on the laptop\n");
+    await laptop.sync();
+    await phone.sync();
+    await laptop.sync();
+
+    const files = world.github.files(member, notebook);
+    expect(readNote(files["Plans.md"])).toMatchObject({ share, body: expect.stringContaining("Added on the phone") });
+    expect(readNote(files["Plans (conflict copy).md"])).toMatchObject({ share: null, body: expect.stringContaining("Added on the laptop") });
+    expect(laptop.store.note(id)).toMatchObject({ share, synced: true });
+    expect((await publishedNote(world, share))?.html).toContain("Added on the phone");
+  });
+
+  it("keeps the trashed date of a note trashed on another device when its edit conflicts", async () => {
+    const world = createWorld();
+    const laptop = await world.signIn(member);
+    const { id, phone } = await editedOnPhone(world, laptop, "Plans");
+
+    laptop.store.editBody(id, "Plans\n\nFirst line\nAdded on the laptop\n");
+    laptop.store.trashNote(id);
+    await laptop.sync();
+    await phone.sync();
+
+    const files = world.github.files(member, notebook);
+    expect(readNote(files[".trash/Plans.md"])).toMatchObject({ trashed: expect.any(String), body: expect.stringContaining("Added on the phone") });
+  });
+
+  it("keeps the trashed date of a note trashed on another device when an edit merges in, so the Trash purges it", async () => {
+    const world = createWorld();
+    const timers = clock();
+    const laptop = await world.signIn(member, { timers });
+    const { id, phone } = await editedOnPhone(world, laptop, "Plans");
+
+    laptop.store.trashNote(id);
+    await laptop.sync();
+    await phone.sync();
+
+    const trashed = readNote(world.github.files(member, notebook)[".trash/Plans.md"]);
+    expect(trashed).toMatchObject({ trashed: expect.any(String), body: expect.stringContaining("Added on the phone") });
+
+    timers.advance(TRASH_RETENTION_MS + DAY);
+    await laptop.sync();
+    expect(world.github.files(member, notebook)[".trash/Plans.md"]).toBeUndefined();
+  });
+});
