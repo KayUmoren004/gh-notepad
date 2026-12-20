@@ -29,7 +29,7 @@ The request path, browser to GitHub:
 Modules live in `lib/<module>/` with their public interface in `index.ts`; callers and tests import the module, never its internal files. Server-only modules begin with `import "server-only"`. Two exceptions, both deliberate:
 
 - **Extra entry files.** A module may name further public entry files in its `index.ts` docblock, to keep a heavy or server-only part out of the chunks that need the rest; callers import those by path (`lib/source-mode/editor.ts`, `lib/share/server.ts`, `lib/dev-fixtures/gate.ts` and `states.ts`). Nothing else in the module is importable from outside it.
-- **Internal seams in a module's own tests.** A test beside the code may import that module's own files to pin a pure algorithm the interface only reaches through a whole sync (`lib/sync-engine/merge.test.ts`, `batches.test.ts`); the behaviour still gets its test at the module's interface. Other modules' tests never do.
+- **Internal seams in a module's own tests.** A test beside the code may import that module's own files to pin a pure algorithm the interface only reaches through a whole sync (`lib/sync-engine/merge.test.ts`, `batches.test.ts`, `reconcile.test.ts`); the behaviour still gets its test at the module's interface. Other modules' tests never do.
 
 | Module | Role |
 | --- | --- |

@@ -18,7 +18,8 @@ const agreed = (id: string, path: string, text: string, sha: string): SyncRecord
 });
 
 // Two notes carrying one share id, both already known here as carrying it: neither keeps it (see `shareKeepers`), so
-// the pull takes it out of both. Neither may bring back a note this device deleted for good meanwhile.
+// the pull takes it out of both. Neither may bring back a note this device deleted for good meanwhile (at the
+// interface: share.test.ts, "keeps a note deleted for good deleted when it and another note both carry the link it had").
 describe("reconciling notes that carry one share id", () => {
   it("sends no change for a note deleted here whose agreed version is unchanged, so its deletion still goes out", () => {
     const kept = agreed("kept", "A.md", note("kept", SHARE), "1".repeat(40));

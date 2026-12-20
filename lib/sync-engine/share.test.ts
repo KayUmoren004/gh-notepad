@@ -460,6 +460,35 @@ describe("share links of notes that leave", () => {
     expect(laptop.engine.getStatus().state).toBe("idle");
   });
 
+  it("keeps a note deleted for good deleted when it and another note both carry the link it had", async () => {
+    const world = createWorld();
+    const laptop = await world.signIn(member);
+    const { id, share } = await publishedFrom(laptop, "Plan");
+    // Two notes this device knows as carrying one share id: set directly here, as a device that synced a copy made
+    // outside the app under an earlier rule has them.
+    const copy = laptop.store.createNote();
+    laptop.store.rename(copy, "Plan copy");
+    laptop.store.setShare(copy, share);
+    await laptop.sync();
+    laptop.store.trashNote(copy);
+    await laptop.sync();
+
+    // The laptop deletes the copy for good; the same sync pulls a change made elsewhere, so the pull decides both.
+    laptop.store.deleteNoteForever(copy);
+    world.github.commitFiles(member, notebook, { message: "Elsewhere", files: { "Elsewhere.md": "Elsewhere\n" } });
+    await laptop.sync();
+
+    const files = world.github.files(member, notebook);
+    expect(files[".trash/Plan copy.md"]).toBeUndefined();
+    expect(files["Plan copy.md"]).toBeUndefined();
+    expect(laptop.store.note(copy)).toBeUndefined();
+    // Neither note keeps the id (`shareKeepers`), so the link is stopped rather than risk serving the copy.
+    expect(readNote(files["Plan.md"]).share).toBeNull();
+    expect(laptop.store.note(id)).toMatchObject({ share: null, synced: true });
+    expect(await publishedNote(world, share)).toBeNull();
+    expect(laptop.engine.getStatus().state).toBe("idle");
+  });
+
   it("keeps the link when the note that has it is renamed on github.com while a copy's removal of it is on its way", async () => {
     const world = createWorld();
     const laptop = await world.signIn(member);
