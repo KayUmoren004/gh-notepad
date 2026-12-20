@@ -295,4 +295,24 @@ describe("the Trash in the notebook", () => {
     await laptop.sync();
     expect(world.github.commits(member, notebook)[0].message).toBe("Remove 2 notes from Trash");
   });
+
+  it("leaves no trashed date on a note renamed on one device while another moved it to the Trash", async () => {
+    const world = createWorld();
+    const laptop = await world.signIn(member);
+    const id = noteAt(laptop, "", "Plan");
+    await laptop.sync();
+    const phone = await world.signIn(member);
+    await phone.sync();
+
+    phone.store.rename(id, "Plan, renamed");
+    laptop.store.trashNote(id);
+    await laptop.sync();
+    await phone.sync();
+
+    // The rename keeps the note out of the Trash, so it carries no date of being trashed either.
+    const files = world.github.files(member, notebook);
+    expect(files[".trash/Plan.md"]).toBeUndefined();
+    expect(readNote(files["Plan, renamed.md"])).toMatchObject({ trashed: null, body: "Plan\n" });
+    expect(readNote(phone.store.sync.records(`${member}/${notebook}`).find((record) => record.id === id)?.text ?? "").trashed).toBeNull();
+  });
 });
