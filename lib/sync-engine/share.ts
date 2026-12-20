@@ -110,6 +110,13 @@ async function forEachThenThrow<T>(items: Iterable<T>, action: (item: T) => Prom
   if (failure !== undefined) throw failure;
 }
 
+/** What `map` keeps for `notebook`, made `empty()` first if it keeps nothing yet. */
+function inNotebook<V>(map: Map<string, V>, notebook: string, empty: () => V): V {
+  let value = map.get(notebook);
+  if (value === undefined) map.set(notebook, (value = empty()));
+  return value;
+}
+
 export function createShareLinks(store: DeviceStore, remote: Remote): ShareLinks {
   /** Note ids waiting to be republished, by notebook. */
   const toRepublish = new Map<string, Set<string>>();
@@ -120,15 +127,9 @@ export function createShareLinks(store: DeviceStore, remote: Remote): ShareLinks
    */
   const afterLanding = new Map<string, Map<string, "take-down" | "stop">>();
 
-  function republishLater(notebook: string, noteId: string) {
-    let ids = toRepublish.get(notebook);
-    if (!ids) toRepublish.set(notebook, (ids = new Set()));
-    ids.add(noteId);
-  }
-
+  const republishLater = (notebook: string, noteId: string) => inNotebook(toRepublish, notebook, () => new Set()).add(noteId);
   function afterItLands(notebook: string, share: string, action: "take-down" | "stop") {
-    let shares = afterLanding.get(notebook);
-    if (!shares) afterLanding.set(notebook, (shares = new Map()));
+    const shares = inNotebook(afterLanding, notebook, () => new Map());
     if (shares.get(share) !== "stop") shares.set(share, action);
   }
 
@@ -220,13 +221,10 @@ export function createShareLinks(store: DeviceStore, remote: Remote): ShareLinks
       if (!note?.share) return "stopped";
       const ref = store.notebookRef(note.notebook);
       if (!ref) throw new Error("This notebook hasn't synced yet");
-      let outcome: "stopped" | "other-notebook" = "stopped";
-      try {
-        await remote.takeDownShare(ref, note.share, { forGood: true });
-      } catch (error) {
-        if (!failedWith(error, "other_notebook")) throw error;
-        outcome = "other-notebook";
-      }
+      const outcome = await remote.takeDownShare(ref, note.share, { forGood: true }).then(
+        () => "stopped" as const,
+        (error: unknown) => (failedWith(error, "other_notebook") ? ("other-notebook" as const) : Promise.reject(error)),
+      );
       store.setShare(noteId, null);
       return outcome;
     },
