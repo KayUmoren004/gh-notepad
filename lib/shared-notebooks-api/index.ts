@@ -3,12 +3,12 @@ import type { NextRequest } from "next/server";
 import { authFromEnv, type ActiveSession, type CookieReader } from "@/lib/auth";
 import { gatewayFromEnv, GitHubError, type GitHubGateway, type SharedNotebooksGitHub } from "@/lib/github-gateway";
 import {
+  checkNotebookName,
   isAccountName,
   isPersonalNotebook,
   isRepositoryName,
-  isUsername,
-  PERSONAL_NOTEBOOK,
   sameLogin,
+  usernameToInvite,
   type NotebookRepository,
 } from "@/lib/notebook-format";
 import type {
@@ -68,8 +68,9 @@ const INVITATION_ID = /^[1-9][0-9]{0,15}$/;
 
 /** A GitHub login: a username to invite (typed by the member, so `@` and spaces are forgiven), or an existing account. */
 function login(value: unknown, kind: "username" | "account"): string {
-  const candidate = typeof value === "string" ? (kind === "username" ? value.trim().replace(/^@/, "") : value) : "";
-  if (!(kind === "username" ? isUsername : isAccountName)(candidate)) throw invalid(`Not a GitHub ${kind}`);
+  const typed = typeof value === "string" ? value : "";
+  const candidate = kind === "username" ? usernameToInvite(typed) : isAccountName(typed) ? typed : null;
+  if (candidate === null) throw invalid(`Not a GitHub ${kind}`);
   return candidate;
 }
 
@@ -113,7 +114,9 @@ export function createSharedNotebooksApi({ appUrl, activeSession, github }: Shar
 
     if (path.length === 0 && method === "POST") {
       const name = repositoryName((await jsonBody(request)).name);
-      if (name.toLowerCase() === PERSONAL_NOTEBOOK) throw invalid(`${PERSONAL_NOTEBOOK} is your personal notebook`);
+      // The same rules the app checks the typed name against, so the personal notebook's name stays taken.
+      const { problem } = checkNotebookName(name);
+      if (problem !== null) throw invalid(problem);
       const outcome = await gitHub.createSharedNotebook(name);
       if (outcome.status === "name-taken") throw new ApiFailure(409, "name_taken", `You already have a repository named ${name}`);
       const created: NotebookResponse = { notebook: outcome.notebook };
