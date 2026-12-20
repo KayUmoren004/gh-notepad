@@ -5,10 +5,10 @@ import { mergeNote } from "./merge";
 /** `readNote`, remembering each text it has read: one pull reads each file's frontmatter several times. */
 type Read = (text: string) => ReturnType<typeof readNote>;
 function rememberingReads(): Read {
-  const read = new Map<string, ReturnType<typeof readNote>>();
+  const byText = new Map<string, ReturnType<typeof readNote>>();
   return (text) => {
-    let fields = read.get(text);
-    if (fields === undefined) read.set(text, (fields = readNote(text)));
+    let fields = byText.get(text);
+    if (fields === undefined) byText.set(text, (fields = readNote(text)));
     return fields;
   };
 }
@@ -85,6 +85,8 @@ export function reconcile(
   const read = rememberingReads();
   const pairs = matchNotes(records, remote, read);
   const keepers = shareKeepers(pairs, read);
+  /** `text` (the device's text of `file`) without a share id `file` doesn't keep. */
+  const unshared = (file: RemoteNote, text: string) => withoutCopiedShare(file, text, keepers, read);
   const matched = new Set(pairs.flatMap(({ record }) => (record ? [record.id] : [])));
   const known = new Set(records.map((record) => record.id));
 
@@ -94,19 +96,19 @@ export function reconcile(
       const id = read(file.text).id;
       const fallback = ids.fallback(file.path);
       const key = id && free(id) ? id : free(fallback) ? fallback : ids.random();
-      changes.set(key, { id: key, base: file, device: { path: file.path, text: withoutCopiedShare(file, file.text, keepers, read) } });
+      changes.set(key, { id: key, base: file, device: { path: file.path, text: unshared(file, file.text) } });
       continue;
     }
 
     const unchanged = record.base && record.base.sha === file.sha && record.base.path === file.path;
     if (unchanged) {
       // A note deleted here stays deleted: its deletion goes out with the next push.
-      const text = withoutCopiedShare(file, record.text, keepers, read);
+      const text = unshared(file, record.text);
       if (text !== record.text && !record.deleted) changes.set(record.id, { id: record.id, base: file, device: { path: record.path, text } });
       continue;
     }
     if (!record.dirty) {
-      changes.set(record.id, { id: record.id, base: file, device: { path: file.path, text: withoutCopiedShare(file, file.text, keepers, read) } });
+      changes.set(record.id, { id: record.id, base: file, device: { path: file.path, text: unshared(file, file.text) } });
     } else {
       const renamedHere = record.base !== null && record.path !== record.base.path;
       const path = renamedHere || record.base === null ? record.path : file.path;
@@ -114,7 +116,7 @@ export function reconcile(
       let text = merge?.text ?? record.text;
       // Renamed here while the notebook moved it to the Trash, it stays out of the Trash: no date of being trashed either.
       if (!isTrashPath(path) && readNote(text).trashed !== null) text = writeNote(text, { trashed: "" });
-      changes.set(record.id, { id: record.id, base: file, device: { path, text: withoutCopiedShare(file, text, keepers, read) } });
+      changes.set(record.id, { id: record.id, base: file, device: { path, text: unshared(file, text) } });
       if (merge?.conflict) unmerged.push({ record, path, remote: file });
     }
   }
