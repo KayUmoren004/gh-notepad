@@ -12,7 +12,9 @@ import type { ShareStore } from "./store";
  * `BLOB_READ_WRITE_TOKEN` is set) and memory (tests, and development or
  * end-to-end runs without Vercel). Nothing else in the app knows which is in
  * use. A production deployment without a token has neither: sharing is
- * unavailable there (`sharingAvailable`), and the app says so.
+ * unavailable there (`sharingAvailable`), and the app says so. `blobPathname`
+ * (where a key lives in Vercel Blob) is exported only for
+ * `scripts/check-share-store.ts`, which reaches the blobs through the SDK.
  */
 export { blobPathname, createBlobShareStore } from "./blob";
 export { createMemoryShareStore } from "./memory";

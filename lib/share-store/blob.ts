@@ -22,8 +22,9 @@ import { ShareStoreConflict, type ShareStore, type WriteCondition } from "./stor
  *   a version (`ifMatch: ""` would be no condition at all).
  * - `list` is never used: the SDK says nothing about how soon it shows a write
  *   or a delete, and nothing here needs it.
- * - Every call has a time limit (`timeoutMs`): the SDK retries some failures
- *   up to ten times with backoff, which could hold a route for minutes.
+ * - Every call has a time limit (`timeoutMs`), a read's body included: the
+ *   SDK retries some failures up to ten times with backoff, which could hold a
+ *   route for minutes.
  *
  * What the SDK doesn't state is checked against the real store by
  * `npm run check:share-store`, required before turning sharing on, and again
@@ -33,7 +34,8 @@ export function createBlobShareStore({ token, timeoutMs = 15_000 }: { token: str
   /**
    * Runs one SDK call with the time limit. Aborted with a plain `abort()`: the
    * SDK gives up at once on an `AbortError`, but goes on retrying after the
-   * `TimeoutError` that `AbortSignal.timeout` would give.
+   * `TimeoutError` that `AbortSignal.timeout` would give. The SDK calls
+   * `scripts/check-share-store.ts` makes directly follow the same rule.
    */
   async function limited<T>(call: (options: { token: string; abortSignal: AbortSignal }) => Promise<T>): Promise<T> {
     const controller = new AbortController();
@@ -47,19 +49,21 @@ export function createBlobShareStore({ token, timeoutMs = 15_000 }: { token: str
 
   const store: ShareStore = {
     read: async (key) => {
-      let result;
       try {
-        result = await limited((options) => get(blobPathname(key), { ...options, access: "private", useCache: false }));
+        // The body is read within the time limit too: aborting the call errors its stream.
+        return await limited(async (options) => {
+          const result = await get(blobPathname(key), { ...options, access: "private", useCache: false });
+          if (!result || result.statusCode !== 200) return null;
+          return {
+            contentType: result.blob.contentType,
+            bytes: new Uint8Array(await new Response(result.stream).arrayBuffer()),
+            version: versionOf(result.blob.etag, key),
+          };
+        });
       } catch (error) {
         if (error instanceof BlobNotFoundError) return null;
         throw error;
       }
-      if (!result || result.statusCode !== 200) return null;
-      return {
-        contentType: result.blob.contentType,
-        bytes: new Uint8Array(await new Response(result.stream).arrayBuffer()),
-        version: versionOf(result.blob.etag, key),
-      };
     },
 
     write: async (key, file, condition: WriteCondition = {}) => {

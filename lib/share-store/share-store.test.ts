@@ -25,6 +25,8 @@ const blob = vi.hoisted(() => ({
   headerForm: (etag: string) => etag,
   /** Every call hangs, as one the SDK keeps retrying does, until its `abortSignal` aborts it. */
   stalled: false,
+  /** A read answers, then its body never ends until its `abortSignal` aborts it, as `fetch` errors a body then. */
+  bodyStalled: false,
 }));
 vi.mock("@vercel/blob", async (importActual) => {
   const actual = await importActual<typeof import("@vercel/blob")>();
@@ -63,9 +65,15 @@ vi.mock("@vercel/blob", async (importActual) => {
       if (options.useCache !== false) throw new Error("Reads must bypass the CDN cache");
       const file = blob.files.get(pathname);
       if (!file) return null;
+      const stalledBody = new ReadableStream<Uint8Array>({
+        start: (controller) => {
+          controller.enqueue(file.bytes);
+          options.abortSignal?.addEventListener("abort", () => controller.error(options.abortSignal?.reason));
+        },
+      });
       return {
         statusCode: 200,
-        stream: new Blob([file.bytes]).stream(),
+        stream: blob.bodyStalled ? stalledBody : new Blob([file.bytes]).stream(),
         headers: new Headers(),
         blob: { contentType: file.contentType, etag: blob.headerForm(file.etag), size: file.bytes.length },
       };
@@ -183,6 +191,17 @@ describe("the Vercel Blob share store, when the SDK keeps retrying", () => {
     await expect(store.write("key", text("first"))).rejects.toThrow();
     await expect(store.delete(["key"])).rejects.toThrow();
     blob.stalled = false;
+  });
+
+  it("gives up on a read whose body stops coming after its time limit", async () => {
+    const store = createBlobShareStore({ token: "vercel_blob_rw_test", timeoutMs: 20 });
+    await store.write("key", text("first"));
+    blob.bodyStalled = true;
+    try {
+      await expect(store.read("key")).rejects.toThrow();
+    } finally {
+      blob.bodyStalled = false;
+    }
   });
 });
 

@@ -48,7 +48,10 @@ async function conflicts(attempt: Promise<unknown>) {
 /** The longest a check may take: each is a few small requests, which the SDK would otherwise retry for minutes. */
 const CHECK_LIMIT_MS = 10_000;
 
-/** For the SDK calls made here directly: a plain abort after the limit, which the SDK gives up on (see `blob.ts`). */
+/**
+ * For the SDK calls made here directly: a plain abort after the limit, which the SDK gives up on, by the same rule
+ * as `limited()` in `lib/share-store/blob.ts` (keep the two alike; a TimeoutError would be retried).
+ */
 function limit(): AbortSignal {
   const controller = new AbortController();
   setTimeout(() => controller.abort(), CHECK_LIMIT_MS).unref();
