@@ -5,6 +5,7 @@ import { readSharedFile, readSharedNote } from "@/lib/share/server";
 import { createMemoryShareStore, type ShareStore } from "@/lib/share-store";
 import type { Timers } from "@/lib/sync-engine";
 import { createWorld, type Device, type World } from "@/test/devices";
+import { SHARED_NOTEBOOK } from "@/test/fake-github";
 
 const DAY = 24 * 60 * 60 * 1000;
 
@@ -182,11 +183,41 @@ describe("share links in sync", () => {
     await laptop.sync();
     const id = [...laptop.store.getState().notes.values()].find((note) => note.share === share)?.id ?? "";
 
-    await stopSharing(laptop, id);
+    // The dialog says the link wasn't taken down, and names it, so it isn't lost.
+    expect(await stopSharing(laptop, id)).toBe("other-notebook");
     expect(laptop.store.note(id)).toMatchObject({ share: null });
     await laptop.sync();
     expect(readNote(world.github.files(member, notebook)["Copied.md"]).share).toBeNull();
     expect(await publishedNote(world, share)).toMatchObject({ title: "Theirs" });
+  });
+
+  it("keeps a note shared, and says so, when the member may no longer change the notebook's links", async () => {
+    const owner = "octo-owner";
+    const world = createWorld({ members: [member, owner] });
+    const share = newShareId();
+    world.github.addRepo({
+      owner,
+      name: "open-book",
+      private: false,
+      ...SHARED_NOTEBOOK,
+      collaborators: [member],
+      files: { "Plan.md": `---\nshare: ${share}\n---\nPlan\n` },
+    });
+    const laptop = await world.signIn(member);
+    await laptop.sync();
+    const published = await world.callApi(`/api/notebooks/${owner}/open-book/share`, {
+      method: "POST",
+      as: laptop,
+      body: { branch: "main", path: "Plan.md", id: share },
+    });
+    expect(published.status).toBe(201);
+    const id = [...laptop.store.getState().notes.values()].find((note) => note.share === share)?.id ?? "";
+
+    // Reduced to reading the notebook (here: a public notebook the member no longer collaborates on).
+    world.github.repo(owner, "open-book")?.collaborators.delete(member);
+    await expect(stopSharing(laptop, id)).rejects.toMatchObject({ code: "forbidden" });
+    expect(laptop.store.note(id)).toMatchObject({ share });
+    expect(await publishedNote(world, share)).toMatchObject({ title: "Plan" });
   });
 
   it("shares a note again after sharing stopped, under a new link", async () => {

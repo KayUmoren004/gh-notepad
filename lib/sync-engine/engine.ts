@@ -86,11 +86,12 @@ export interface SyncEngine {
   /**
    * Stops sharing a note, for the share dialog: its link stops for good, then
    * the share id leaves the note (an edit, synced like any other). Rejects, changing nothing, if
-   * the link couldn't be stopped. A link that belongs to another notebook (a
-   * note copied in from it) is left to that notebook; the id still leaves
-   * this note.
+   * the link couldn't be stopped (offline, or the member can no longer change
+   * the notebook). A link that belongs to another notebook (a note copied in
+   * from it) is left to that notebook: the id still leaves this note, and it
+   * resolves `other-notebook` so the dialog can say the link is still up.
    */
-  stopSharing: (noteId: string) => Promise<void>;
+  stopSharing: (noteId: string) => Promise<"stopped" | "other-notebook">;
   /**
    * Asks GitHub which notebooks the member can open before syncing, instead of
    * waiting for the periodic look: after creating one or accepting an

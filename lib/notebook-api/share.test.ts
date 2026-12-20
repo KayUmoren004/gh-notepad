@@ -121,9 +121,11 @@ describe("the share routes", () => {
     const laptop = await world.signIn(member);
     await sharedNote(laptop, "Mine", share);
     expect(laptop.engine.getStatus().state).toBe("idle");
-    expect((await publish(world, "Mine.md", share, laptop)).status).toBe(403);
-    expect((await takeDown(world, share, laptop)).status).toBe(403);
-    expect((await stop(world, share, laptop)).status).toBe(403);
+    // Told apart from a member who can't push, so the device can say whose link it is.
+    for (const refused of [await publish(world, "Mine.md", share, laptop), await takeDown(world, share, laptop), await stop(world, share, laptop)]) {
+      expect(refused.status).toBe(403);
+      expect(await refused.json()).toMatchObject({ error: "other_notebook" });
+    }
     expect(await publishedNote(world, share)).toMatchObject({ title: "Theirs", html: "<p>Their note</p>\n" });
   });
 
@@ -230,8 +232,13 @@ describe("the share routes", () => {
     expect((await world.callApi(at, { method: "POST", as: laptop, body: { branch: "main", path: "Plan.md", id: share } })).status).toBe(201);
 
     const theirs = await world.signIn(reader);
-    expect((await world.callApi(at, { method: "DELETE", as: theirs, body: { id: share, forGood: true } })).status).toBe(403);
-    expect((await world.callApi(at, { method: "POST", as: theirs, body: { branch: "main", path: "Plan.md", id: share } })).status).toBe(403);
+    for (const refused of [
+      await world.callApi(at, { method: "DELETE", as: theirs, body: { id: share, forGood: true } }),
+      await world.callApi(at, { method: "POST", as: theirs, body: { branch: "main", path: "Plan.md", id: share } }),
+    ]) {
+      expect(refused.status).toBe(403);
+      expect(await refused.json()).toMatchObject({ error: "forbidden" });
+    }
     expect(await publishedNote(world, share)).toMatchObject({ title: "Plan" });
   });
 });
