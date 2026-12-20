@@ -1,7 +1,7 @@
 import { NextRequest } from "next/server";
 import { describe, expect, it } from "vitest";
 import { CookieJar } from "@/test/cookie-jar";
-import { createFakeGitHub, type FakeGitHub } from "@/test/fake-github";
+import { createFakeGitHub, SHARED_NOTEBOOK, type FakeGitHub } from "@/test/fake-github";
 import { authFromEnv, type Auth } from ".";
 
 const appUrl = "https://notes.example";
@@ -123,8 +123,7 @@ describe("signing in by invitation to one of the owner's notebooks", () => {
    * gives it, which is all GitHub shows an invitee of a repository before they accept.
    */
   const notebook = {
-    description: "A shared notebook, kept by gh-notepad",
-    topics: ["gh-notepad-notebook"],
+    ...SHARED_NOTEBOOK,
     files: { "README.md": "# notebook\n" },
   };
 

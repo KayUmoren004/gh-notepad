@@ -37,7 +37,7 @@ Drive the parts a person does on github.com with the fake's methods, and observe
 
 Notebooks and Git data:
 
-- `addRepo({ owner, name, private?, description?, files?, topics?, collaborators? })` seeds a repository (private by default) with an initial commit holding `files`, or empty without them; its `collaborators` have already accepted.
+- `addRepo({ owner, name, private?, description?, files?, topics?, collaborators? })` seeds a repository (private by default) with an initial commit holding `files`, or empty without them; its `collaborators` have already accepted. Spread `SHARED_NOTEBOOK` (`seeds.ts`, also exported from `index.ts`) into the seed for a shared notebook as the app creates it: its topic and description.
 - `commitFiles(owner, name, { message, files, date? })` plays an edit made outside the app (on github.com, another editor): one commit on the default branch, where a `null` content deletes the path; `date` (ISO 8601) backdates it, to seed a note's history across editing sessions.
 - `files(owner, name)` reads every file on the default branch as text, and `fileBytes(owner, name, path)` one file as bytes (an attachment); `commits(owner, name)` lists its history, newest first, with the paths each commit `added`, `modified` or `removed`; `repo(owner, name)` returns the repository record.
 - `invite(owner, name, invitee)` plays the owner inviting someone to collaborate; `collaborators(owner, name)` and `invitations(owner, name)` show who has access and who is still invited.

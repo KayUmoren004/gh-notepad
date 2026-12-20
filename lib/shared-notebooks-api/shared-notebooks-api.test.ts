@@ -2,14 +2,13 @@ import { NextRequest } from "next/server";
 import { describe, expect, it } from "vitest";
 import { authFromEnv } from "@/lib/auth";
 import { CookieJar } from "@/test/cookie-jar";
-import { createFakeGitHub } from "@/test/fake-github";
+import { createFakeGitHub, SHARED_NOTEBOOK } from "@/test/fake-github";
 import { sharedNotebooksApiFromEnv } from ".";
 
 const appUrl = "https://notes.example";
 /** A shared notebook as the app creates it: tagged with the topic, with the app's description. */
 const notebook = {
-  description: "A shared notebook, kept by gh-notepad",
-  topics: ["gh-notepad-notebook"],
+  ...SHARED_NOTEBOOK,
   files: { "README.md": "# notebook\n" },
 };
 

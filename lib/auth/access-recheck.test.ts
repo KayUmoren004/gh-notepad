@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { createGitHubGateway } from "@/lib/github-gateway";
 import { createWorld, type World } from "@/test/devices";
+import { SHARED_NOTEBOOK } from "@/test/fake-github";
 
 // The access gate after sign-in: someone the owner takes off the allow list,
 // or whose invitation-based access ends, loses their session without waiting
@@ -17,8 +18,7 @@ const HOUR = 60 * 60 * 1000;
 const notebook = {
   owner,
   name: "book-club",
-  description: "A shared notebook, kept by gh-notepad",
-  topics: ["gh-notepad-notebook"],
+  ...SHARED_NOTEBOOK,
   files: { "README.md": "# book-club\n" },
 };
 
