@@ -1,3 +1,4 @@
+import { formatBytes } from "@/lib/format";
 import { routes, type NotebookRef } from "@/lib/remote";
 
 /** The image types a note may attach, with the extension each is stored under. */
@@ -45,13 +46,6 @@ export function attachmentLimitBytes(env: { NEXT_PUBLIC_ATTACHMENT_LIMIT_BYTES?:
 export const ATTACHMENT_LIMIT_BYTES = attachmentLimitBytes({
   NEXT_PUBLIC_ATTACHMENT_LIMIT_BYTES: process.env.NEXT_PUBLIC_ATTACHMENT_LIMIT_BYTES,
 });
-
-/** `bytes` in the member's units: "1 KB", "4 MB", "4.5 MB". */
-function formatBytes(bytes: number): string {
-  const megabytes = bytes / (1024 * 1024);
-  const [value, unit] = megabytes >= 1 ? [megabytes, "megabyte"] : [bytes / 1024, "kilobyte"];
-  return new Intl.NumberFormat(undefined, { style: "unit", unit, maximumFractionDigits: 1 }).format(value);
-}
 
 /** The refusal of an image over `limit`, as the member reads it: "Images must be under 4 MB". */
 export function sizeLimitMessage(limit: number): string {
