@@ -42,7 +42,7 @@ const shareButton = (page: Page, name = "Share") => page.getByRole("button", { n
 // Copying the link writes to the clipboard, which Chromium only allows a page that was granted it.
 test.use({ permissions: ["clipboard-read", "clipboard-write"] });
 
-test("a share link shows the note and its image to anyone, follows the next sync, and stops working when revoked", async ({
+test("a share link shows the note and its image to anyone, follows the next sync, and stops working when sharing stops", async ({
   page,
   browser,
   signInAs,

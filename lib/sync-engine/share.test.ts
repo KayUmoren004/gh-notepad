@@ -168,6 +168,22 @@ describe("share links in sync", () => {
     expect(readNote(file)).toMatchObject({ share: null, body: "Gone soon\n" });
     expect(file).not.toContain("share");
   });
+
+  it("shares a note again after sharing stopped, under a new link", async () => {
+    const world = createWorld();
+    const laptop = await world.signIn(member);
+    const { id, share } = await publishedFrom(laptop, "Again");
+    await stopSharing(laptop, id);
+    await laptop.sync();
+    expect(await publishedNote(world, share)).toBeNull();
+
+    const again = newShareId();
+    laptop.store.setShare(id, again);
+    await laptop.sync();
+    expect(await publishedNote(world, again)).toMatchObject({ title: "Again" });
+    expect(await publishedNote(world, share)).toBeNull();
+    expect(laptop.engine.getStatus().state).toBe("idle");
+  });
 });
 
 /** A clock the test moves: the engine's `now`, so the Trash's purge can be driven thirty days on. */

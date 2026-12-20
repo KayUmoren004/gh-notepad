@@ -1,6 +1,6 @@
 import Link from "next/link";
 
-/** A share link that leads nowhere: revoked, mistyped, or never one. Answered with a 404. */
+/** A share link that leads nowhere: taken down, stopped, mistyped, or never one. Answered with a 404. */
 export default function ShareNotFound() {
   return (
     <div className="flex min-h-dvh flex-col px-safe">
