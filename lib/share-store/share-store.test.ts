@@ -10,13 +10,20 @@ import {
 } from ".";
 
 /**
- * Vercel Blob as `@vercel/blob` 2.9 describes it in its type declarations:
- * `put` refuses an existing pathname unless `allowOverwrite`, and with
- * `ifMatch` writes only over that ETag (`BlobPreconditionFailedError`
- * otherwise); `get` answers `null` for nothing there. `list` is refused: the
- * store must never need it.
+ * Vercel Blob as `@vercel/blob` 2.9 describes it in its type declarations and
+ * changelog: `put` refuses an existing pathname unless `allowOverwrite`, and
+ * with `ifMatch` writes only over that ETag, quoted as RFC 7232 has it
+ * (`BlobPreconditionFailedError` otherwise); `put` answers the ETag from the
+ * API's JSON, `get` from the blob host's `ETag` header (`""` without one), in
+ * whatever form that header has (`headerForm`: not documented); `get`
+ * answers `null` for nothing there. `list` is refused: the store must never
+ * need it.
  */
-const blob = vi.hoisted(() => ({ files: new Map<string, { bytes: Uint8Array<ArrayBuffer>; contentType: string; etag: string }>(), etags: 0 }));
+const blob = vi.hoisted(() => ({
+  files: new Map<string, { bytes: Uint8Array<ArrayBuffer>; contentType: string; etag: string }>(),
+  etags: 0,
+  headerForm: (etag: string) => etag,
+}));
 vi.mock("@vercel/blob", async (importActual) => {
   const actual = await importActual<typeof import("@vercel/blob")>();
   return {
@@ -41,7 +48,7 @@ vi.mock("@vercel/blob", async (importActual) => {
         statusCode: 200,
         stream: new Blob([file.bytes]).stream(),
         headers: new Headers(),
-        blob: { contentType: file.contentType, etag: file.etag, size: file.bytes.length },
+        blob: { contentType: file.contentType, etag: blob.headerForm(file.etag), size: file.bytes.length },
       };
     },
     del: async (pathnames: string[]) => {
@@ -60,6 +67,7 @@ describe.each([
   let store: ShareStore;
   beforeEach(() => {
     blob.files.clear();
+    blob.headerForm = (etag) => etag;
     store = create();
   });
 
@@ -113,6 +121,32 @@ describe.each([
     expect(await store.read("one")).toBeNull();
     expect(textOf(await store.read("two"))).toBe("2");
     await expect(store.delete([])).resolves.toBeUndefined();
+  });
+});
+
+describe("the Vercel Blob share store, whatever form a read's ETag header takes", () => {
+  beforeEach(() => blob.files.clear());
+
+  it.each([
+    { form: "quoted, as put answers", headerForm: (etag: string) => etag },
+    { form: "weak", headerForm: (etag: string) => `W/${etag}` },
+    { form: "bare", headerForm: (etag: string) => etag.replaceAll('"', "") },
+  ])("writes over a version a read gave ($form), and refuses a stale one", async ({ headerForm }) => {
+    blob.headerForm = headerForm;
+    const store = createBlobShareStore({ token: "vercel_blob_rw_test" });
+    await store.write("key", text("first"), { ifVersion: null });
+    const read = await store.read("key");
+    const written = await store.write("key", text("second"), { ifVersion: read?.version });
+    expect(await store.read("key")).toMatchObject({ version: written });
+    await expect(store.write("key", text("stale"), { ifVersion: read?.version })).rejects.toBeInstanceOf(ShareStoreConflict);
+    expect(textOf(await store.read("key"))).toBe("second");
+  });
+
+  it("fails a read without an ETag rather than taking it for a version", async () => {
+    blob.headerForm = () => "";
+    const store = createBlobShareStore({ token: "vercel_blob_rw_test" });
+    await store.write("key", text("first"));
+    await expect(store.read("key")).rejects.toThrow(/ETag/);
   });
 });
 

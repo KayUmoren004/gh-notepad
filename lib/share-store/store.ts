@@ -37,6 +37,11 @@ export class ShareStoreConflict extends Error {
  *   (read-after-write on one key, from any server instance).
  * - A conditional `write` is atomic on its key: of two writes made with the
  *   same version, at most one succeeds; the other throws `ShareStoreConflict`.
+ * - A write of bytes the key never held before gives it a version it never
+ *   had, so a write over a stale version can't succeed. Writes of bytes it
+ *   held before may give an old version again (Vercel Blob's ETags may be
+ *   hashes of the content): a caller that writes conditionally makes each
+ *   write's bytes new (`lib/share` puts a nonce in every share record).
  *
  * There is no listing: nothing may depend on finding keys it didn't name.
  */
