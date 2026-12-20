@@ -119,7 +119,8 @@ async function main() {
       await put(`shares/${key}`, "again", { access: "private", token, addRandomSuffix: false, allowOverwrite: false });
       return "the create overwrote the blob";
     } catch (error) {
-      console.log(`      ${error instanceof BlobError ? error.constructor.name : "not a BlobError"}: ${safe(error)}`);
+      if (!(error instanceof BlobError)) return `it failed otherwise: ${safe(error)}`;
+      console.log(`      ${error.constructor.name}: ${safe(error)}`);
       return true;
     }
   });
