@@ -25,6 +25,11 @@ type Env = Record<string, string | undefined>;
  * tests, and in a production build only with `ENABLE_DEV_ROUTES=1` (the
  * end-to-end run). A real deployment never gets one: its copies would live in
  * one instance's memory and vanish on the next cold start.
+ *
+ * Deliberately looser than `devToolsEnabled` (`lib/dev-fixtures/gate.ts`),
+ * which wants `NODE_ENV=development`: here any `NODE_ENV` but `production`
+ * counts, so Vitest (`test`) and an environment without `NODE_ENV` get a
+ * memory store while the dev tools stay off there.
  */
 function memoryAllowed(env: Env): boolean {
   return env.NODE_ENV !== "production" || env.ENABLE_DEV_ROUTES === "1";

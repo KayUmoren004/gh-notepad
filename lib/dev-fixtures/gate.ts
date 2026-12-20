@@ -10,6 +10,11 @@ export const UI_STATE_COOKIE = "dev-ui-state";
  * production build only with `ENABLE_DEV_ROUTES=1` (the Playwright run), the
  * same gate as the `/dev` pages. Anywhere else the data toggle and its fixtures
  * can't be reached, whatever cookie a browser sends.
+ *
+ * Deliberately stricter than the share store's memory-store gate
+ * (`lib/share-store/index.ts`), which lets any `NODE_ENV` but `production`
+ * through: under Vitest (`NODE_ENV=test`) or with no `NODE_ENV` the dev tools
+ * are off, while sharing still works from memory.
  */
 export function devToolsEnabled(env: Record<string, string | undefined> = process.env): boolean {
   return env.NODE_ENV === "development" || env.ENABLE_DEV_ROUTES === "1";
