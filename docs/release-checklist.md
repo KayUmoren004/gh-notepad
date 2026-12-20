@@ -7,6 +7,8 @@ For the owner, deploying v2 to Vercel in place of v1. Work through it top to bot
 - [ ] CI is green on the pull request (typecheck, lint, Vitest, Playwright; `.github/workflows/ci.yml`).
 - [ ] Decide the open items at the end of this list.
 
+Sections 2 and 3 can be done with a wizard that opens each page, says what to set, generates the session secret, runs the Blob store check and sends the variables to Vercel with its CLI: run `scripts/release-wizard.sh` from a checkout of this branch on your own computer (it needs Node.js and `npm ci`, and signs in to Vercel when asked).
+
 ## 2. GitHub OAuth App
 
 Keep the existing OAuth App (github.com → Settings → Developer settings → OAuth Apps).
