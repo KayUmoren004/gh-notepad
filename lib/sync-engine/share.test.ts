@@ -693,6 +693,47 @@ describe("a republish in flight on another device when a note leaves", () => {
     expect(await publishedNote(world, share)).toBeNull();
   });
 
+  it("keeps the copy of a note moved to the Trash down when a stop for its link still waits from a deletion that never landed", async () => {
+    const world = createWorld();
+    const laptop = await world.signIn(member);
+    const { id, share } = await publishedFrom(laptop, "Secret");
+    const other = laptop.store.createNote();
+    laptop.store.rename(other, "Other");
+    laptop.store.trashNote(id);
+    await laptop.sync();
+    const phone = await world.signIn(member);
+    await phone.sync();
+
+    // The laptop deletes the trashed note for good, but its commit fails: the stop for its link stays waiting.
+    laptop.store.deleteNoteForever(id);
+    world.failGitHub((request) => request.method === "PATCH" && request.url.includes("/git/refs/"));
+    await expect(laptop.sync()).rejects.toThrow();
+    // The phone restores the note meanwhile; the laptop pulls it back, shared, while its own push fails again.
+    phone.store.restoreNote(id);
+    await phone.sync();
+    expect(await publishedNote(world, share)).not.toBeNull();
+    laptop.store.editBody(other, "Other, edited\n");
+    world.failGitHub((request) => request.method === "PATCH" && request.url.includes("/git/refs/"));
+    await expect(laptop.sync()).rejects.toThrow();
+    expect(laptop.store.note(id)).toMatchObject({ path: "Secret.md", share });
+
+    // The note is edited on github.com; the laptop trashes it, and the phone pulls the edit and republishes the note
+    // between the laptop's take-down and its move.
+    const file = world.github.files(member, notebook)["Secret.md"];
+    world.github.commitFiles(member, notebook, { message: "Edit", files: { "Secret.md": `${file}Edited on github.com\n` } });
+    laptop.store.trashNote(id);
+    const moving = world.holdGitHub((request) => request.method === "PATCH" && request.url.includes("/git/refs/"));
+    const trashing = laptop.sync();
+    await moving.reached;
+    expect(await publishedNote(world, share)).toBeNull();
+    await phone.sync();
+    moving.release();
+    await trashing;
+
+    expect(world.github.files(member, notebook)[".trash/Secret.md"]).toBeDefined();
+    expect(await publishedNote(world, share)).toBeNull();
+  });
+
   it("leaves the copy of a note restored meanwhile up: a late publish never removes a copy it didn't put up", async () => {
     const { world, phone, share } = await raceRepublish(async (laptop, id) => {
       laptop.store.trashNote(id);

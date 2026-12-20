@@ -170,7 +170,8 @@ export function createShareLinks(store: DeviceStore, remote: Remote): ShareLinks
    * was restored meanwhile, and goes back up with the republishes); a stop for
    * one any note carries again (the push lost to a restore, and the pull
    * brought the note back; if a later push leaves it again, that push waits to
-   * stop it in turn).
+   * stop it in turn), though it is still taken down when no note carries it
+   * outside the Trash, as a second take-down would be.
    */
   async function afterLanded(notebook: string, ref: NotebookRef) {
     const shares = afterLanding.get(notebook);
@@ -184,7 +185,8 @@ export function createShareLinks(store: DeviceStore, remote: Remote): ShareLinks
     }
     await forEachThenThrow(shares, async ([share, action]) => {
       if (action === "stop" && !carried.has(share)) await stopLink(ref, share);
-      if (action === "take-down" && !live.has(share)) await takeDown(ref, share);
+      // A stop also covers a take-down: skipped because a note in the Trash carries the id, it still takes it down.
+      else if (!live.has(share)) await takeDown(ref, share);
       shares.delete(share);
     });
   }
