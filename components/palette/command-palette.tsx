@@ -2,7 +2,7 @@
 
 import { Dialog } from "@base-ui/react/dialog";
 import { FileText, Search, SquarePen, X, type LucideIcon } from "lucide-react";
-import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useDeviceState, useNotepad } from "@/components/notes/notepad-provider";
 import { newNoteShortcutLabel } from "@/components/shell/media";
 import { Button } from "@/components/ui/button";
@@ -150,6 +150,25 @@ function Palette({
   const activeIndex = items.length === 0 ? -1 : Math.min(active, items.length - 1);
   const activeItem = activeIndex === -1 ? null : items[activeIndex];
   const activeId = activeItem ? `${listId}-${activeItem.key}` : undefined;
+
+  // Keys typed right after ⌘K belong to the query. The dialog moves focus to the input a frame after it
+  // mounts, and until then keystrokes would land where focus was: lost on the page, or typed into the
+  // note. So from mount until the input has focus, a key pulls focus to it first; the key's character
+  // follows focus. Focus itself isn't moved at mount, so the dialog still records where to return it.
+  useLayoutEffect(() => {
+    const field = input.current;
+    if (!field || document.activeElement === field) return;
+    const claim = () => {
+      if (document.activeElement !== field) field.focus({ preventScroll: true });
+    };
+    const release = () => {
+      window.removeEventListener("keydown", claim, true);
+      field.removeEventListener("focus", release);
+    };
+    window.addEventListener("keydown", claim, true);
+    field.addEventListener("focus", release);
+    return release;
+  }, [input]);
 
   // The active row stays in view as the arrow keys move it: at once, with no smooth scrolling.
   useEffect(() => {

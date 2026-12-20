@@ -114,6 +114,31 @@ test("the keyboard opens the palette, finds text in a body offline, opens the no
   await context.setOffline(false);
 });
 
+test("keys typed the moment the palette opens go into the query, not the note", async ({ page, signInAs, fakeGitHub, isMobile }, testInfo) => {
+  test.skip(isMobile, "phones have no modifier keys to speak of");
+  const login = searchMembers[testInfo.project.name].typeAhead;
+  await seedNotes(fakeGitHub, login);
+  await openNotebook(page, signInAs, login, "Groceries");
+  await page.goto(`/notes/${ids.cedar}`);
+  const text = page.getByRole("textbox", { name: "Note text" });
+  await expect(text).toHaveText("Lasts longest outdoors.");
+  await text.click();
+
+  // The dialog focuses its input on the next animation frame. Hold that frame back, as a busy device
+  // does, so every key below is typed before it comes.
+  await page.evaluate(() => {
+    const requestFrame = window.requestAnimationFrame.bind(window);
+    window.requestAnimationFrame = (callback) => requestFrame(() => setTimeout(() => callback(performance.now()), 500));
+  });
+  await page.keyboard.press("ControlOrMeta+k");
+  await page.keyboard.type("travel");
+  await expect(queryOf(page)).toHaveValue("travel");
+  await expect(paletteOf(page).getByRole("option", { name: /Lodge/ })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(paletteOf(page)).toBeHidden();
+  await expect(text).toHaveText("Lasts longest outdoors.");
+});
+
 test("a query that names an action runs it, and one that matches nothing says so", async ({
   page,
   signInAs,
