@@ -1,5 +1,6 @@
 import type { Page } from "@playwright/test";
 import type { FakeGitHubControl } from "../test/fake-github/client";
+import { holdAnimationFrames } from "./support/animation-frames";
 import { searchMembers } from "./support/env";
 import { expect, test } from "./support/fixtures";
 
@@ -124,12 +125,8 @@ test("keys typed the moment the palette opens go into the query, not the note", 
   await expect(text).toHaveText("Lasts longest outdoors.");
   await text.click();
 
-  // The dialog focuses its input on the next animation frame. Hold that frame back, as a busy device
-  // does, so every key below is typed before it comes.
-  await page.evaluate(() => {
-    const requestFrame = window.requestAnimationFrame.bind(window);
-    window.requestAnimationFrame = (callback) => requestFrame(() => setTimeout(() => callback(performance.now()), 500));
-  });
+  // The dialog focuses its input on the next animation frame: every key below is typed before it comes.
+  await holdAnimationFrames(page);
   // A first key the note's editor would act on (Enter, which splits the paragraph) changes nothing; the characters
   // after it make the query.
   await page.keyboard.press("ControlOrMeta+k");
@@ -153,12 +150,8 @@ test("keys typed the moment a dialog opens from the palette go into its field, n
   await page.goto(`/notes/${ids.cedar}`);
   const text = page.getByRole("textbox", { name: "Note text" });
   await expect(text).toHaveText("Lasts longest outdoors.");
-  // Dialogs focus their field on the next animation frame. Hold that frame back, as a busy device does, so every
-  // key below is typed before it comes.
-  await page.evaluate(() => {
-    const requestFrame = window.requestAnimationFrame.bind(window);
-    window.requestAnimationFrame = (callback) => requestFrame(() => setTimeout(() => callback(performance.now()), 500));
-  });
+  // Dialogs focus their field on the next animation frame: every key below is typed before it comes.
+  await holdAnimationFrames(page);
 
   for (const { action, field } of [
     { action: "New folder", field: "Folder name" },
