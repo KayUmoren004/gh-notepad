@@ -39,7 +39,7 @@ import type { PushedNote } from "./batches";
  *   restore.
  * - A share id that belongs to another notebook (a note copied in from it
  *   outside the app), or a notebook the member can only read, is left alone
- *   here: that notebook's members keep its links in step. Only Stop sharing
+ *   here: whoever can edit that notebook keeps its links in step. Only Stop sharing
  *   says so (`stop`).
  * - Waiting republishes, and what waits for a push to land (second
  *   take-downs and stops), live in memory, so a reload forgets them. What

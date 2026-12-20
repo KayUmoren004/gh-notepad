@@ -99,7 +99,7 @@ export function ShareDialog({ noteId, open, onOpenChange }: ShareDialogProps) {
     try {
       if ((await engine.stopSharing(noteId)) === "other-notebook") {
         // The id is gone from the note: name it here, so whoever runs the other notebook can stop it.
-        setProblem(`The share link is still up: it belongs to another notebook, whose members can stop sharing it. Its share id, ${share}, was removed from this note.`);
+        setProblem(`The share link is still up: it belongs to another notebook, and anyone who can edit that notebook can stop sharing it. Its share id, ${share}, was removed from this note.`);
       }
       engine.requestSync();
     } catch (error) {
