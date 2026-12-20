@@ -101,6 +101,7 @@ describe("the share routes", () => {
     expect(unshared.status).toBe(400);
     expect(await unshared.json()).toMatchObject({ error: "invalid" });
     expect((await publish(world, "Shared.md", "not-a-share-id", laptop)).status).toBe(400);
+    expect((await world.callApi(`${notebook}/share`, { method: "POST", as: laptop, body: { branch: "main", path: "Shared.md" } })).status).toBe(400);
     expect((await publish(world, "Shared.md", any, laptop)).status).toBe(400);
     expect(await publishedNote(world, any)).toBeNull();
   });
@@ -179,17 +180,6 @@ describe("the share routes", () => {
     expect(again.status).toBe(410);
     expect(await again.json()).toMatchObject({ error: "stopped" });
     expect(await publishedNote(world, share)).toBeNull();
-  });
-
-  it("publish for a tab from before the device named the id: under the id the note carries", async () => {
-    const world = createWorld();
-    const laptop = await world.signIn(member);
-    const share = newShareId();
-    await sharedNote(laptop, "Old tab", share);
-
-    const response = await world.callApi(`${notebook}/share`, { method: "POST", as: laptop, body: { branch: "main", path: "Old tab.md" } });
-    expect(response.status).toBe(201);
-    expect(await response.json()).toEqual({ id: share, url: `https://notes.example/s/${share}` });
   });
 
   it("refuse a note in the Trash as not a note", async () => {

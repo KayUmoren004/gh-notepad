@@ -49,11 +49,6 @@ function refusal(read: ReadRecord | null, notebookKey: NotebookKey): "other-note
   return read.record.state === "stopped" ? "stopped" : null;
 }
 
-/** The share id the note at `path` carries at the notebook's head, or `null` (no such note, or not shared). */
-export async function carriedShareId(gitHub: MemberGitHub, notebook: NotebookRef, path: string): Promise<string | null> {
-  return (await noteAtHead(gitHub, notebook, path))?.fields.share ?? null;
-}
-
 /** The note at `path` at the notebook's head, with every file there; `null` when head has no such note. */
 async function noteAtHead(gitHub: MemberGitHub, notebook: NotebookRef, path: string): Promise<{ fields: NoteFields; files: NotebookFile[] } | null> {
   const { commit } = await gitHub.getHead(notebook, null);

@@ -62,15 +62,11 @@ export interface CommitResponse {
   blobs: Record<string, string>;
 }
 
-/**
- * `POST …/share`: publishes the share link of the note at `path`, which
- * carries the share id `id`. A request without `id` (from a tab older than
- * the field) publishes under the id the note carries.
- */
+/** `POST …/share`: publishes the share link of the note at `path`, which carries the share id `id`. */
 export interface ShareRequest {
   branch: string;
   path: string;
-  id?: string;
+  id: string;
 }
 
 export interface ShareResponse {
