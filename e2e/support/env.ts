@@ -56,18 +56,20 @@ export const tagMembers: Record<string, { field: string; filter: string; layout:
  * thousand notes to type against, `typeAhead` a note typed at as the palette opens,
  * `dialogTypeAhead` a note typed at as a dialog opens from the palette.
  */
-export const searchMembers: Record<string, { notes: string; big: string; typeAhead: string; dialogTypeAhead: string }> = {
+export const searchMembers: Record<string, { notes: string; big: string; typeAhead: string; dialogTypeAhead: string; paletteKeys: string }> = {
   desktop: {
     notes: "octo-search-desktop",
     big: "octo-search-big-desktop",
     typeAhead: "octo-search-typeahead-desktop",
     dialogTypeAhead: "octo-search-dialog-typeahead-desktop",
+    paletteKeys: "octo-search-palette-keys-desktop",
   },
   phone: {
     notes: "octo-search-phone",
     big: "octo-search-big-phone",
     typeAhead: "octo-search-typeahead-phone",
     dialogTypeAhead: "octo-search-dialog-typeahead-phone",
+    paletteKeys: "octo-search-palette-keys-phone",
   },
 };
 
@@ -168,7 +170,7 @@ export const appEnv = {
     ...Object.values(v1Members),
     ...Object.values(shellMembers).flatMap(({ tree, big }) => [tree, big]),
     ...Object.values(tagMembers).flatMap(({ field, filter, layout }) => [field, filter, layout]),
-    ...Object.values(searchMembers).flatMap(({ notes, big, typeAhead, dialogTypeAhead }) => [notes, big, typeAhead, dialogTypeAhead]),
+    ...Object.values(searchMembers).flatMap(({ notes, big, typeAhead, dialogTypeAhead, paletteKeys }) => [notes, big, typeAhead, dialogTypeAhead, paletteKeys]),
     ...Object.values(folderMembers),
     ...Object.values(signOutMembers).flatMap(({ first, second }) => [first, second]),
     ...Object.values(titleMembers),

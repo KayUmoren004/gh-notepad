@@ -127,10 +127,10 @@ test("keys typed the moment the palette opens go into the query, not the note", 
 
   // The dialog focuses its input on the next animation frame: every key below is typed before it comes.
   await holdAnimationFrames(page);
-  // A first key the note's editor would act on (Enter, which splits the paragraph) changes nothing; the characters
-  // after it make the query.
+  // A first key the note's editor would act on (Backspace, which deletes a character) changes nothing; the
+  // characters after it make the query.
   await page.keyboard.press("ControlOrMeta+k");
-  await page.keyboard.press("Enter");
+  await page.keyboard.press("Backspace");
   await page.keyboard.type("travel");
   await expect(queryOf(page)).toHaveValue("travel");
   await expect(paletteOf(page).getByRole("option", { name: /Lodge/ })).toBeVisible();
@@ -170,6 +170,59 @@ test("keys typed the moment a dialog opens from the palette go into its field, n
     await expect(text).toHaveText("Lasts longest outdoors.");
     await expect(text).toBeFocused();
   }
+
+});
+
+test("arrow keys and Enter typed the moment the palette opens act on its results, not the note", async ({ page, signInAs, fakeGitHub, isMobile }, testInfo) => {
+  test.skip(isMobile, "phones have no modifier keys to speak of");
+  const login = searchMembers[testInfo.project.name].paletteKeys;
+  await fakeGitHub.addUser({ login });
+  // Edited at known times, so an empty query lists them as Recent in this order: Lodge, Plan, Cedar.
+  const edited = (id: string, updated: string) => `---\nid: ${id}\nupdated: ${updated}\n---\n`;
+  await fakeGitHub.addRepo({
+    owner: login,
+    name: "my-notes",
+    files: {
+      "Projects/Garden/Plan.md": `${edited(ids.plan, "2026-03-02T10:00:00.000Z")}Raised beds along the south fence.\n`,
+      "Projects/Garden/Cedar.md": `${edited(ids.cedar, "2026-03-01T10:00:00.000Z")}Lasts longest outdoors.\n`,
+      "Trips/Lodge.md": `${edited(ids.lodge, "2026-03-03T10:00:00.000Z")}Book for March.\n`,
+    },
+  });
+  await openNotebook(page, signInAs, login, "Projects");
+  const text = page.getByRole("textbox", { name: "Note text" });
+  const palette = paletteOf(page);
+
+  for (const { keys, opens } of [
+    { keys: ["Enter"], opens: "Lodge" },
+    { keys: ["ArrowDown", "Enter"], opens: "Plan" },
+    { keys: ["ArrowDown", "ArrowDown", "ArrowUp", "Enter"], opens: "Plan" },
+  ]) {
+    await page.goto(`/notes/${ids.cedar}`);
+    await expect(text).toHaveText("Lasts longest outdoors.");
+    await text.click();
+    // The palette focuses its input on the next animation frame: the keys below are typed before it comes.
+    await holdAnimationFrames(page);
+    await page.keyboard.press("ControlOrMeta+k");
+    for (const key of keys) await page.keyboard.press(key);
+    await expect(palette).toBeHidden();
+    await expect(titleOf(page)).toHaveValue(opens);
+  }
+
+  // Keys typed after a query go to the palette as well.
+  await page.goto(`/notes/${ids.cedar}`);
+  await expect(text).toHaveText("Lasts longest outdoors.");
+  await text.click();
+  await holdAnimationFrames(page);
+  await page.keyboard.press("ControlOrMeta+k");
+  await page.keyboard.type("march");
+  await page.keyboard.press("Enter");
+  await expect(palette).toBeHidden();
+  await expect(titleOf(page)).toHaveValue("Lodge");
+
+  // The note the keys were aimed at never saw them.
+  await page.goto(`/notes/${ids.cedar}`);
+  await expect(text).toHaveText("Lasts longest outdoors.");
+  await expect(text.locator("p")).toHaveCount(1);
 });
 
 test("a query that names an action runs it, and one that matches nothing says so", async ({
