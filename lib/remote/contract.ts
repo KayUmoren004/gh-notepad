@@ -62,15 +62,11 @@ export interface CommitResponse {
   blobs: Record<string, string>;
 }
 
-/**
- * `POST …/share`: publishes the share link of the note at `path`, which
- * carries the share id `id`. A request without `id` (from a tab older than
- * the field) publishes under the id the note carries.
- */
+/** `POST …/share`: publishes the share link of the note at `path`, which carries the share id `id`. */
 export interface ShareRequest {
   branch: string;
   path: string;
-  id?: string;
+  id: string;
 }
 
 export interface ShareResponse {
@@ -85,8 +81,9 @@ export interface ShareResponse {
  * there once it answers. `forGood` stops sharing: nothing is published under
  * `id` again (a later `POST` answers 410 `stopped`). Without it the note's
  * notebook may publish under `id` again (a trashed note restored). Both
- * `POST` and `DELETE` answer 403 `forbidden` for an id of another notebook's,
- * and for a member who can't push to the notebook.
+ * `POST` and `DELETE` answer 403 `other_notebook` for an id of another
+ * notebook's, and 403 `forbidden` for a member who can't push to the notebook
+ * (or a request from another site).
  */
 export interface TakeDownShareRequest {
   id: string;
@@ -136,7 +133,9 @@ export type ApiErrorCode =
   /** Sharing under that share id was stopped: it is never published again. */
   | "stopped"
   /** The share link was taken down (its note moved to the Trash) while the publish was on its way: nothing went up. */
-  | "taken_down";
+  | "taken_down"
+  /** The share id belongs to another notebook (a note copied in from it): not this one's to publish under or take down. */
+  | "other_notebook";
 
 export interface ApiErrorBody {
   error: ApiErrorCode;

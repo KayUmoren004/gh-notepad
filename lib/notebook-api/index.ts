@@ -27,7 +27,7 @@ import {
 } from "@/lib/notebook-format";
 import { ApiFailure, invalid, jsonBody, pathSegments, reply, routeHandler, type RouteContext } from "@/lib/route-kit";
 import { isShareId, shareUrl } from "@/lib/share";
-import { carriedShareId, notebookKey, publishShare, takeDownShare, type NotebookKey } from "@/lib/share/server";
+import { notebookKey, publishShare, takeDownShare, type NotebookKey } from "@/lib/share/server";
 import { shareStoreFromEnv, type ShareStore } from "@/lib/share-store";
 import {
   BLOBS_PER_REQUEST,
@@ -64,10 +64,13 @@ import {
  *   GET  /api/notebooks/:owner/:repo/versions        ?branch=&path=   a note's versions, renames followed
  *   GET  /api/notebooks/:owner/:repo/file            ?commit=&path=   a note's text at a commit
  *   POST /api/notebooks/:owner/:repo/share           { branch, path, id }  publishes the note's share link: { id, url }
- *                                                    (410 `stopped` once sharing under the id was stopped,
+ *                                                    (409 `taken_down` if the link was taken down meanwhile,
+ *                                                    410 `stopped` once sharing under the id was stopped,
  *                                                    503 `sharing_unavailable` on a deployment without a share store)
  *   DELETE /api/notebooks/:owner/:repo/share         { id, forGood? }  takes a share link down;
  *                                                    `forGood` stops sharing: the id never comes back
+ *                                                    (both: 403 `other_notebook` for another notebook's id,
+ *                                                    403 `forbidden` for a member who can't push to the notebook)
  *
  * A share link belongs to its notebook by GitHub's repository id, so the
  * share routes ask GitHub for it (ADR 0006).
@@ -91,7 +94,7 @@ export interface NotebookApiOptions {
 }
 
 /** A share id that belongs to another notebook: not this one's to publish under or take down. */
-const otherNotebook = () => new ApiFailure<ApiErrorCode>(403, "forbidden", "That share link belongs to another notebook");
+const otherNotebook = () => new ApiFailure<ApiErrorCode>(403, "other_notebook", "That share link belongs to another notebook");
 
 /** Why a deployment can't publish share links, for the member. */
 const SHARING_UNAVAILABLE = "Sharing isn't set up on this deployment: it needs Vercel Blob storage (BLOB_READ_WRITE_TOKEN)";
@@ -306,12 +309,10 @@ export function createNotebookApi({
       const notebook = await notebookRefOf(member, owner, repo, body.branch);
       const path = typeof body.path === "string" ? body.path : "";
       if (!isSafePath(path) || !isNotePath(path)) throw invalid("Not a note");
-      if (body.id !== undefined && !(typeof body.id === "string" && isShareId(body.id))) throw invalid("Invalid share id");
+      const id = typeof body.id === "string" ? body.id : "";
+      if (!isShareId(id)) throw invalid("Invalid share id");
       if (!shareStore) throw new ApiFailure<ApiErrorCode>(503, "sharing_unavailable", SHARING_UNAVAILABLE);
       const key = await shareKeyOf(gitHub, notebook);
-      // A tab from before the device named the id sends none: the id the note carries is meant.
-      const id = typeof body.id === "string" ? body.id : await carriedShareId(gitHub, notebook, path);
-      if (id === null) throw invalid("The note isn't shared");
       const outcome = await inShareStore(() => publishShare({ gitHub, notebook, notebookKey: key, path, id, store: shareStore }));
       if (outcome.status === "no-such-note") throw new ApiFailure<ApiErrorCode>(404, "not_found", "The notebook has no such note");
       if (outcome.status === "taken-down") throw new ApiFailure<ApiErrorCode>(409, "taken_down", "The share link was taken down meanwhile");

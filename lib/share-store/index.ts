@@ -14,7 +14,7 @@ import type { ShareStore } from "./store";
  * use. A production deployment without a token has neither: sharing is
  * unavailable there (`sharingAvailable`), and the app says so.
  */
-export { createBlobShareStore } from "./blob";
+export { blobPathname, createBlobShareStore } from "./blob";
 export { createMemoryShareStore } from "./memory";
 export { ShareStoreConflict, type ShareStore, type StoredFile, type VersionedFile, type WriteCondition } from "./store";
 

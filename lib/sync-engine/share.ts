@@ -34,23 +34,31 @@ import type { PushedNote } from "./batches";
  *   meanwhile; this device puts it back up with the sync that pulls the
  *   restore.
  * - A share id that belongs to another notebook (a note copied in from it
- *   outside the app) is that notebook's to publish and take down: it is left
- *   alone here.
- * - Waiting republishes, second take-downs and stops live in memory, so a
- *   reload forgets them. What that costs: a republish forgotten leaves the
- *   link down (or out of date) until the note next changes and syncs. A
- *   second take-down forgotten leaves only the first. A stop forgotten leaves
- *   the link taken down, never served.
+ *   outside the app), or a notebook the member can only read, is left alone
+ *   here: that notebook's members keep its links in step. Only Stop sharing
+ *   says so (`stop`).
+ * - Waiting republishes, and what waits for a push to land (second
+ *   take-downs and stops), live in memory, so a reload forgets them. What
+ *   that costs: a republish forgotten leaves the link down (or out of date)
+ *   until the note next changes and syncs. A second take-down forgotten
+ *   leaves only the first. A stop forgotten usually leaves the link taken
+ *   down; but a republish on another device that read the note at head
+ *   before the deletion landed can have put it back up after the take-down,
+ *   and then it is served, with no note carrying it, until the next pull of
+ *   a device that still has the note (which removes it, and so stops the
+ *   link).
  */
 export interface ShareLinks {
   /**
    * Stops sharing the note `noteId`: its link for good first, then the share
    * id leaves the note (the next push removes it from the file). A link that
-   * isn't this notebook's (a note copied in from another notebook) has
-   * nothing of this notebook's to stop: the id just leaves the note. Throws,
-   * leaving the note as it was, if the link couldn't be stopped.
+   * belongs to another notebook (a note copied in from it) can't be stopped
+   * from this one: the id still leaves the note, and the answer is
+   * `other-notebook`, so the member is told the link is still up. Throws,
+   * leaving the note as it was, if the link couldn't be stopped for any other
+   * reason (offline, or a member who can no longer change the notebook).
    */
-  stop: (noteId: string) => Promise<void>;
+  stop: (noteId: string) => Promise<"stopped" | "other-notebook">;
   /** Notes a commit just landed; the next `afterPush` republishes the shared ones, or takes a trashed one's link down again. */
   landed: (notebook: string, notes: readonly PushedNote[]) => void;
   /** Notes a pull just brought changed from the notebook (`records` as they were before it); the shared ones are republished by the next `afterPush`. */
@@ -102,28 +110,43 @@ async function forEachThenThrow<T>(items: Iterable<T>, action: (item: T) => Prom
   if (failure !== undefined) throw failure;
 }
 
+/** What `map` keeps for `notebook`, made `empty()` first if it keeps nothing yet. */
+function inNotebook<V>(map: Map<string, V>, notebook: string, empty: () => V): V {
+  let value = map.get(notebook);
+  if (value === undefined) map.set(notebook, (value = empty()));
+  return value;
+}
+
 export function createShareLinks(store: DeviceStore, remote: Remote): ShareLinks {
   /** Note ids waiting to be republished, by notebook. */
   const toRepublish = new Map<string, Set<string>>();
-  /** Share ids of trashed notes whose move landed, waiting for their second take-down, by notebook. */
-  const takeDownAgain = new Map<string, Set<string>>();
-  /** Share ids a push took down because no note would carry them, to stop once it has landed, by notebook. */
-  const toStop = new Map<string, Set<string>>();
+  /**
+   * Share ids waiting for a landed push, by notebook: a trashed note's second
+   * take-down (`take-down`), or a link the push left no note carrying
+   * (`stop`, which also covers a take-down).
+   */
+  const afterLanding = new Map<string, Map<string, "take-down" | "stop">>();
 
-  function add(map: Map<string, Set<string>>, notebook: string, value: string) {
-    let values = map.get(notebook);
-    if (!values) map.set(notebook, (values = new Set()));
-    values.add(value);
+  const republishLater = (notebook: string, noteId: string) => inNotebook(toRepublish, notebook, () => new Set()).add(noteId);
+  function afterItLands(notebook: string, share: string, action: "take-down" | "stop") {
+    const shares = inNotebook(afterLanding, notebook, () => new Map());
+    if (shares.get(share) !== "stop") shares.set(share, action);
   }
 
-  /** Takes the link under `share` down; one of another notebook's isn't this one's to take down. */
-  async function takeDown(ref: NotebookRef, share: string, forGood: boolean) {
+  /**
+   * Changes the link under `share`, quietly when it isn't this member's to
+   * change: an id of another notebook's, or a notebook the member can only
+   * read (whoever can push keeps its links in step).
+   */
+  async function quietly(change: Promise<unknown>) {
     try {
-      await remote.takeDownShare(ref, share, { forGood });
+      await change;
     } catch (error) {
-      if (!failedWith(error, "forbidden")) throw error;
+      if (!failedWith(error, "other_notebook", "forbidden")) throw error;
     }
   }
+  const takeDown = (ref: NotebookRef, share: string) => quietly(remote.takeDownShare(ref, share, { forGood: false }));
+  const stopLink = (ref: NotebookRef, share: string) => quietly(remote.takeDownShare(ref, share, { forGood: true }));
 
   /**
    * The share ids in `carried` (those the notes a change touches carried
@@ -141,35 +164,27 @@ export function createShareLinks(store: DeviceStore, remote: Remote): ShareLinks
     return [...shares].map((share) => ({ share, orphaned: !trashed.has(share) }));
   }
 
-  /** The share ids the notes of `notebook` carry; `live` only those outside the Trash. */
-  function carriedIn(notebook: string, { live }: { live: boolean }) {
-    const records = store.sync.records(notebook).filter((record) => !(live && (record.deleted || isTrashPath(record.path))));
-    return new Set(records.map((record) => shareOf(record.text)));
-  }
-
-  /** The second take-downs waiting in `notebook`; one restored meanwhile goes back up with the republishes instead. */
-  async function takeDownTrashedAgain(notebook: string, ref: NotebookRef) {
-    const shares = takeDownAgain.get(notebook);
-    if (!shares || shares.size === 0) return;
-    const live = carriedIn(notebook, { live: true });
-    await forEachThenThrow(shares, async (share) => {
-      if (!live.has(share)) await takeDown(ref, share, false);
-      shares.delete(share);
-    });
-  }
-
   /**
-   * The stops waiting in `notebook` once its push has landed. One a note
-   * carries again (the push lost to a restore, and the pull brought the note
-   * back) isn't stopped; if a later push leaves it again, that push waits to
-   * stop it in turn.
+   * What waits in `notebook` for its push to land, once it has. A second
+   * take-down is skipped for a link a note carries outside the Trash again (it
+   * was restored meanwhile, and goes back up with the republishes); a stop for
+   * one any note carries again (the push lost to a restore, and the pull
+   * brought the note back; if a later push leaves it again, that push waits to
+   * stop it in turn).
    */
-  async function stopLanded(notebook: string, ref: NotebookRef) {
-    const shares = toStop.get(notebook);
+  async function afterLanded(notebook: string, ref: NotebookRef) {
+    const shares = afterLanding.get(notebook);
     if (!shares || shares.size === 0) return;
-    const carried = carriedIn(notebook, { live: false });
-    await forEachThenThrow(shares, async (share) => {
-      if (!carried.has(share)) await takeDown(ref, share, true);
+    const live = new Set<string | null>();
+    const carried = new Set<string | null>();
+    for (const record of store.sync.records(notebook)) {
+      const share = shareOf(record.text);
+      carried.add(share);
+      if (!record.deleted && !isTrashPath(record.path)) live.add(share);
+    }
+    await forEachThenThrow(shares, async ([share, action]) => {
+      if (action === "stop" && !carried.has(share)) await stopLink(ref, share);
+      if (action === "take-down" && !live.has(share)) await takeDown(ref, share);
       shares.delete(share);
     });
   }
@@ -192,9 +207,9 @@ export function createShareLinks(store: DeviceStore, remote: Remote): ShareLinks
       } catch (error) {
         // Sharing under the id was stopped, or its link taken down, while this sync was on its way (the link stays
         // down; a note moved to the Trash comes in with the next pull), the id is another notebook's (a note copied
-        // in from it), or this deployment can't publish share links at all (the share dialog says so): whichever,
-        // publishing again won't help.
-        if (!failedWith(error, "stopped", "taken_down", "forbidden", "sharing_unavailable")) throw error;
+        // in from it), the member can only read the notebook, or this deployment can't publish share links at all (the
+        // share dialog says so): whichever, publishing again won't help.
+        if (!failedWith(error, "stopped", "taken_down", "other_notebook", "forbidden", "sharing_unavailable")) throw error;
       }
       ids.delete(id);
     });
@@ -203,19 +218,23 @@ export function createShareLinks(store: DeviceStore, remote: Remote): ShareLinks
   return {
     stop: async (noteId) => {
       const note = store.note(noteId);
-      if (!note?.share) return;
+      if (!note?.share) return "stopped";
       const ref = store.notebookRef(note.notebook);
       if (!ref) throw new Error("This notebook hasn't synced yet");
-      await takeDown(ref, note.share, true);
+      const outcome = await remote.takeDownShare(ref, note.share, { forGood: true }).then(
+        () => "stopped" as const,
+        (error: unknown) => (failedWith(error, "other_notebook") ? ("other-notebook" as const) : Promise.reject(error)),
+      );
       store.setShare(noteId, null);
+      return outcome;
     },
 
     landed: (notebook, notes) => {
       for (const note of notes) {
         const share = shareOf(note.text);
         if (!share) continue;
-        if (isTrashPath(note.path)) add(takeDownAgain, notebook, share);
-        else add(toRepublish, notebook, note.id);
+        if (isTrashPath(note.path)) afterItLands(notebook, share, "take-down");
+        else republishLater(notebook, note.id);
       }
     },
 
@@ -226,12 +245,12 @@ export function createShareLinks(store: DeviceStore, remote: Remote): ShareLinks
         // A note new to this device was published by whoever shared it; only a change to one this device knew counts.
         const before = byId.get(change.id)?.base;
         if (!before || (before.sha === change.base.sha && before.path === change.base.path)) continue;
-        if (!isTrashPath(change.base.path) && shareOf(change.base.text)) add(toRepublish, notebook, change.id);
+        if (!isTrashPath(change.base.path) && shareOf(change.base.text)) republishLater(notebook, change.id);
       }
     },
 
     afterPush: (notebook, ref) =>
-      forEachThenThrow([takeDownTrashedAgain, stopLanded, republishWaiting], (step) => step(notebook, ref)),
+      forEachThenThrow([afterLanded, republishWaiting], (step) => step(notebook, ref)),
 
     beforePush: async (notebook, ref, records) => {
       const carried: (string | null)[] = [];
@@ -242,13 +261,13 @@ export function createShareLinks(store: DeviceStore, remote: Remote): ShareLinks
         } else if (record.dirty && record.base && !isTrashPath(record.base.path)) {
           carried.push(shareOf(record.base.text));
           // Restored before the move lands, it is clean again with nothing to push: it goes back up after this sync.
-          if (isTrashPath(record.path) && shareOf(record.text)) add(toRepublish, notebook, record.id);
+          if (isTrashPath(record.path) && shareOf(record.text)) republishLater(notebook, record.id);
         }
       }
       // Restorably for now: the push may yet lose to another device that restored the note.
       for (const { share, orphaned } of leaving(carried, records.filter((record) => !record.deleted))) {
-        await takeDown(ref, share, false);
-        if (orphaned) add(toStop, notebook, share);
+        await takeDown(ref, share);
+        if (orphaned) afterItLands(notebook, share, "stop");
       }
     },
 
@@ -273,7 +292,7 @@ export function createShareLinks(store: DeviceStore, remote: Remote): ShareLinks
       }
       // What a pull removes is already gone from the notebook: a link no note carries any more is stopped at once.
       const shares = leaving(carried, after.values());
-      for (const { share, orphaned } of shares) await takeDown(ref, share, orphaned);
+      for (const { share, orphaned } of shares) await (orphaned ? stopLink(ref, share) : takeDown(ref, share));
       return shares.length > 0;
     },
   };

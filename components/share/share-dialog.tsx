@@ -93,10 +93,14 @@ export function ShareDialog({ noteId, open, onOpenChange }: ShareDialogProps) {
 
   async function stop() {
     if (!note?.share) return;
+    const share = note.share;
     setProblem(null);
     setPhase("stopping");
     try {
-      await engine.stopSharing(noteId);
+      if ((await engine.stopSharing(noteId)) === "other-notebook") {
+        // The id is gone from the note: name it here, so whoever runs the other notebook can stop it.
+        setProblem(`The link is still up: it belongs to another notebook, which can stop it. It was removed from this note. Its share id is ${share}.`);
+      }
       engine.requestSync();
     } catch (error) {
       setProblem(`Couldn't stop sharing: ${shareProblem(error, "try again")}`);

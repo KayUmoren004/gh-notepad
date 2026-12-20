@@ -6,7 +6,6 @@ import "server-only";
  * chunks: publishing, taking down, and reading what is published.
  */
 export {
-  carriedShareId,
   publishShare,
   readSharedFile,
   readSharedNote,

@@ -101,6 +101,7 @@ describe("the share routes", () => {
     expect(unshared.status).toBe(400);
     expect(await unshared.json()).toMatchObject({ error: "invalid" });
     expect((await publish(world, "Shared.md", "not-a-share-id", laptop)).status).toBe(400);
+    expect((await world.callApi(`${notebook}/share`, { method: "POST", as: laptop, body: { branch: "main", path: "Shared.md" } })).status).toBe(400);
     expect((await publish(world, "Shared.md", any, laptop)).status).toBe(400);
     expect(await publishedNote(world, any)).toBeNull();
   });
@@ -121,9 +122,11 @@ describe("the share routes", () => {
     const laptop = await world.signIn(member);
     await sharedNote(laptop, "Mine", share);
     expect(laptop.engine.getStatus().state).toBe("idle");
-    expect((await publish(world, "Mine.md", share, laptop)).status).toBe(403);
-    expect((await takeDown(world, share, laptop)).status).toBe(403);
-    expect((await stop(world, share, laptop)).status).toBe(403);
+    // Told apart from a member who can't push, so the device can say whose link it is.
+    for (const refused of [await publish(world, "Mine.md", share, laptop), await takeDown(world, share, laptop), await stop(world, share, laptop)]) {
+      expect(refused.status).toBe(403);
+      expect(await refused.json()).toMatchObject({ error: "other_notebook" });
+    }
     expect(await publishedNote(world, share)).toMatchObject({ title: "Theirs", html: "<p>Their note</p>\n" });
   });
 
@@ -179,17 +182,6 @@ describe("the share routes", () => {
     expect(await publishedNote(world, share)).toBeNull();
   });
 
-  it("publish for a tab from before the device named the id: under the id the note carries", async () => {
-    const world = createWorld();
-    const laptop = await world.signIn(member);
-    const share = newShareId();
-    await sharedNote(laptop, "Old tab", share);
-
-    const response = await world.callApi(`${notebook}/share`, { method: "POST", as: laptop, body: { branch: "main", path: "Old tab.md" } });
-    expect(response.status).toBe(201);
-    expect(await response.json()).toEqual({ id: share, url: `https://notes.example/s/${share}` });
-  });
-
   it("refuse a note in the Trash as not a note", async () => {
     const world = createWorld();
     const laptop = await world.signIn(member);
@@ -230,8 +222,13 @@ describe("the share routes", () => {
     expect((await world.callApi(at, { method: "POST", as: laptop, body: { branch: "main", path: "Plan.md", id: share } })).status).toBe(201);
 
     const theirs = await world.signIn(reader);
-    expect((await world.callApi(at, { method: "DELETE", as: theirs, body: { id: share, forGood: true } })).status).toBe(403);
-    expect((await world.callApi(at, { method: "POST", as: theirs, body: { branch: "main", path: "Plan.md", id: share } })).status).toBe(403);
+    for (const refused of [
+      await world.callApi(at, { method: "DELETE", as: theirs, body: { id: share, forGood: true } }),
+      await world.callApi(at, { method: "POST", as: theirs, body: { branch: "main", path: "Plan.md", id: share } }),
+    ]) {
+      expect(refused.status).toBe(403);
+      expect(await refused.json()).toMatchObject({ error: "forbidden" });
+    }
     expect(await publishedNote(world, share)).toMatchObject({ title: "Plan" });
   });
 });
@@ -307,6 +304,32 @@ describe("the share routes against the share store", () => {
     await laptop.sync();
 
     expect(laptop.engine.getStatus().state).toBe("idle");
+    expect(await publishedNote(world, share)).toMatchObject({ html: "<p>Menu, revised</p>\n" });
+  });
+
+  it("publish again when the record vanished under a switch (removed from the store by hand): the copy is served", async () => {
+    const store = createMemoryShareStore();
+    let vanish = false;
+    const world = createWorld({
+      shareStore: {
+        ...store,
+        write: async (key, file, condition) => {
+          if (vanish && key.endsWith("/share.json") && condition?.ifVersion) {
+            vanish = false;
+            await store.delete([key]);
+          }
+          return store.write(key, file, condition);
+        },
+      },
+    });
+    const laptop = await world.signIn(member);
+    const share = newShareId();
+    const id = await sharedNote(laptop, "Menu", share);
+    laptop.store.editBody(id, "Menu, revised\n");
+    await laptop.sync();
+
+    vanish = true;
+    expect((await publish(world, "Menu.md", share, laptop)).status).toBe(201);
     expect(await publishedNote(world, share)).toMatchObject({ html: "<p>Menu, revised</p>\n" });
   });
 

@@ -2,7 +2,7 @@ import { attachmentContentType } from "@/lib/attachments";
 import type { MemberGitHub, NotebookFile } from "@/lib/github-gateway";
 import { isTrashPath, readNote, titleOfPath, type NoteFields, type NotebookRef } from "@/lib/notebook-format";
 import { ShareStoreConflict, type ShareStore, type StoredFile } from "@/lib/share-store";
-import { copyFileKey, copyKeys, jsonFile, parseJson, readRecord, replaceRecord, type NotebookKey, type ReadRecord, type ShareRecord } from "./record";
+import { copyFileKey, copyKeys, jsonFile, parseJson, readable, readRecord, replaceRecord, type NotebookKey, type ReadRecord, type ShareRecord } from "./record";
 import { renderShareHtml } from "./render";
 import { sharePath } from "./urls";
 
@@ -49,11 +49,6 @@ function refusal(read: ReadRecord | null, notebookKey: NotebookKey): "other-note
   return read.record.state === "stopped" ? "stopped" : null;
 }
 
-/** The share id the note at `path` carries at the notebook's head, or `null` (no such note, or not shared). */
-export async function carriedShareId(gitHub: MemberGitHub, notebook: NotebookRef, path: string): Promise<string | null> {
-  return (await noteAtHead(gitHub, notebook, path))?.fields.share ?? null;
-}
-
 /** The note at `path` at the notebook's head, with every file there; `null` when head has no such note. */
 async function noteAtHead(gitHub: MemberGitHub, notebook: NotebookRef, path: string): Promise<{ fields: NoteFields; files: NotebookFile[] } | null> {
   const { commit } = await gitHub.getHead(notebook, null);
@@ -94,7 +89,9 @@ async function renderCopy(gitHub: MemberGitHub, notebook: NotebookRef, path: str
  * note at head goes up. The copy the record named before is removed once it
  * no longer does. A switch whose answer was lost and that the store's client
  * tried again reads as lost too; the record then already names this copy,
- * and that counts as published.
+ * and that counts as published. A record gone after a lost switch (removed
+ * from the store by hand) is a race lost like any other: the publish starts
+ * again and creates it.
  */
 export async function publishShare({
   gitHub,
@@ -126,15 +123,17 @@ export async function publishShare({
     const copy = { key: crypto.randomUUID(), files: files.map((file) => file.path) };
     for (const file of files) await store.write(copyFileKey(id, copy.key, file.path), file);
     const record: ShareRecord = { notebookKey, state: "published", copy };
-    const now = (await replaceRecord(store, id, read, record)) ? null : await readRecord(store, id);
-    if (now === null || namesCopy(now, copy.key)) {
-      if (read?.record !== "unreadable" && read?.record.copy) await store.delete(copyKeys(id, read.record.copy));
+    const switched = await replaceRecord(store, id, read, record);
+    const now = switched ? null : await readRecord(store, id);
+    if (switched || readable(now)?.copy?.key === copy.key) {
+      const replaced = readable(read)?.copy;
+      if (replaced) await store.delete(copyKeys(id, replaced));
       return { status: "published", id };
     }
     await store.delete(copyKeys(id, copy));
     const refusedNow = refusal(now, notebookKey);
     if (refusedNow) return { status: refusedNow };
-    if (now.record !== "unreadable" && now.record.state === "taken-down") return { status: "taken-down" };
+    if (readable(now)?.state === "taken-down") return { status: "taken-down" };
     if (attempt >= MAX_ATTEMPTS) throw new ShareStoreConflict(id);
   }
 }
@@ -169,8 +168,7 @@ export async function takeDownShare({
     const refused = refusal(read, notebookKey);
     if (refused) return { status: refused };
     const state = forGood ? "stopped" : "taken-down";
-    // Not unreadable: refused above.
-    const record = read?.record === "unreadable" ? null : read?.record;
+    const record = readable(read);
     if (record?.state === state) return { status: state };
     if (await replaceRecord(store, id, read, { notebookKey, state, copy: null })) {
       if (record?.copy) await store.delete(copyKeys(id, record.copy));
@@ -179,9 +177,6 @@ export async function takeDownShare({
     if (attempt >= MAX_ATTEMPTS) throw new ShareStoreConflict(id);
   }
 }
-
-/** Whether `read` names the copy `key`: a switch to it went through. */
-const namesCopy = (read: ReadRecord | null, key: string) => read?.record !== "unreadable" && read?.record.copy?.key === key;
 
 const isPublishedNote = (value: unknown): value is PublishedNote =>
   typeof value === "object" &&
@@ -195,8 +190,8 @@ const isPublishedNote = (value: unknown): value is PublishedNote =>
 
 /** The file at `path` of the copy published under `id`, or `null` when nothing is published there. */
 export async function readSharedFile(store: ShareStore, id: string, path: string): Promise<ShareFile | null> {
-  const record = (await readRecord(store, id))?.record;
-  const copy = record && record !== "unreadable" && record.state === "published" ? record.copy : null;
+  const record = readable(await readRecord(store, id));
+  const copy = record?.state === "published" ? record.copy : null;
   if (!copy || !copy.files.includes(path)) return null;
   const file = await store.read(copyFileKey(id, copy.key, path));
   return file ? { path, contentType: file.contentType, bytes: file.bytes } : null;

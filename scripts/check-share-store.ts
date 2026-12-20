@@ -1,16 +1,18 @@
 /**
  * Checks the real Vercel Blob store against what the share store relies on
- * and the SDK doesn't state (ADR 0006): run by the owner before a release
- * and after any `@vercel/blob` upgrade, with the deployment's token:
+ * and the SDK doesn't state (ADR 0006), required before turning sharing on, and
+ * again after any `@vercel/blob` upgrade, with the deployment's token:
  *
  *   BLOB_READ_WRITE_TOKEN=… npm run check:share-store
  *
- * It writes a few small blobs under `shares/smoke-check/<random>/`, removes
- * them, and prints one line per check. The token is read from the
- * environment and never printed. Exits non-zero if any check fails.
+ * It writes a few small blobs under `smoke-check/<random>/` in the share
+ * store, removes them, and prints one line per check: `ok` or `FAIL`, and
+ * `info` for what it only reports. A check that takes longer than
+ * `CHECK_LIMIT_MS` fails, since a route would hang as long. The token is read
+ * from the environment and never printed. Exits non-zero if any check fails.
  */
-import { BlobError, del, put } from "@vercel/blob";
-import { createBlobShareStore, ShareStoreConflict } from "../lib/share-store";
+import { BlobError, BlobUnknownError, put } from "@vercel/blob";
+import { blobPathname, createBlobShareStore, ShareStoreConflict } from "@/lib/share-store";
 
 const token = process.env.BLOB_READ_WRITE_TOKEN ?? "";
 if (!token) {
@@ -43,18 +45,31 @@ async function conflicts(attempt: Promise<unknown>) {
   }
 }
 
+/** The longest a check may take: each is a few small requests, which the SDK would otherwise retry for minutes. */
+const CHECK_LIMIT_MS = 10_000;
+
+/** For the SDK calls made here directly: a plain abort after the limit, which the SDK gives up on (see `blob.ts`). */
+function limit(): AbortSignal {
+  const controller = new AbortController();
+  setTimeout(() => controller.abort(), CHECK_LIMIT_MS).unref();
+  return controller.signal;
+}
+
 let failed = 0;
 async function check(name: string, run: () => Promise<string | true>) {
+  const started = Date.now();
+  let outcome: string | true;
   try {
-    const outcome = await run();
-    if (outcome === true) console.log(`ok    ${name}`);
-    else {
-      failed++;
-      console.log(`FAIL  ${name}: ${outcome}`);
-    }
+    outcome = await run();
   } catch (error) {
+    outcome = safe(error);
+  }
+  const took = Date.now() - started;
+  if (outcome === true && took > CHECK_LIMIT_MS) outcome = `took ${took} ms`;
+  if (outcome === true) console.log(`ok    ${name}`);
+  else {
     failed++;
-    console.log(`FAIL  ${name}: ${safe(error)}`);
+    console.log(`FAIL  ${name}: ${outcome}`);
   }
 }
 
@@ -107,36 +122,40 @@ async function main() {
   });
 
   await check("a private blob can't be fetched at its URL without the token", async () => {
-    const pathname = `shares/${prefix}/private.json`;
-    const blob = await put(pathname, "secret", { access: "private", token, addRandomSuffix: false, contentType: "application/json" });
+    const pathname = blobPathname(`${prefix}/private.json`);
+    const blob = await put(pathname, "secret", { access: "private", token, addRandomSuffix: false, contentType: "application/json", abortSignal: limit() });
     written.add(`${prefix}/private.json`);
     const response = await fetch(blob.url);
     return !response.ok || `fetching ${pathname} without the token answered ${response.status}`;
   });
 
-  await check("which error the SDK throws for a create over an existing blob (informational)", async () => {
+  // The adapter reads the key again after any failed create, so it doesn't rely on which error this is; but an
+  // uncoded one is one the SDK may retry for minutes on every create that loses a race.
+  await check("a create over an existing blob fails at once, with a coded Blob error", async () => {
     try {
-      await put(`shares/${key}`, "again", { access: "private", token, addRandomSuffix: false, allowOverwrite: false });
+      await put(blobPathname(key), "again", { access: "private", token, addRandomSuffix: false, allowOverwrite: false, abortSignal: limit() });
       return "the create overwrote the blob";
     } catch (error) {
+      if (error instanceof BlobUnknownError) return `an uncoded error, which the SDK may retry: ${safe(error)}`;
       if (!(error instanceof BlobError)) return `it failed otherwise: ${safe(error)}`;
-      console.log(`      ${error.constructor.name}: ${safe(error)}`);
       return true;
     }
   });
 
-  await check("whether writing the same bytes again gives a new version (informational; share records never repeat bytes)", async () => {
+  // Reported only: share records never repeat bytes, so nothing depends on it.
+  try {
     const same = `${prefix}/same.json`;
     const first = await write(same, "same");
     const second = await write(same, "same");
-    console.log(`      ${first === second ? "the same version: ETags follow the content" : "a new version"}`);
-    return true;
-  });
+    console.log(`info  writing the same bytes again gives ${first === second ? "the same version: ETags follow the content" : "a new version"}`);
+  } catch (error) {
+    console.log(`info  whether writing the same bytes again gives a new version is unknown: ${safe(error)}`);
+  }
 
   try {
-    await del([...written].map((written) => `shares/${written}`), { token });
+    await store.delete([...written]);
   } catch (error) {
-    console.log(`Couldn't remove the test blobs under shares/${prefix}/: ${safe(error)}`);
+    console.log(`Couldn't remove the test blobs under ${blobPathname(prefix)}/: ${safe(error)}`);
   }
   console.log(failed === 0 ? "All checks passed." : `${failed} check(s) failed: don't rely on share links with this store.`);
   process.exit(failed === 0 ? 0 : 1);

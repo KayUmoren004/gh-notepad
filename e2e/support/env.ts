@@ -105,6 +105,15 @@ export const shareMembers: Record<string, string> = {
 };
 
 /**
+ * Allowed members for the share spec's copied note, one pair per Playwright
+ * project: `theirs` publishes a link, `mine` has a note carrying its id.
+ */
+export const copiedShareMembers: Record<string, { mine: string; theirs: string }> = {
+  desktop: { mine: "octo-copied-desktop", theirs: "octo-theirs-desktop" },
+  phone: { mine: "octo-copied-phone", theirs: "octo-theirs-phone" },
+};
+
+/**
  * Allowed members whose personal notebooks the title spec uses, one per
  * Playwright project, so a re-title of a fresh note there is its own doing.
  */
@@ -153,6 +162,7 @@ export const appEnv = {
     ...Object.values(signOutMembers).flatMap(({ first, second }) => [first, second]),
     ...Object.values(titleMembers),
     ...Object.values(shareMembers),
+    ...Object.values(copiedShareMembers).flatMap(({ mine, theirs }) => [mine, theirs]),
     ...Object.values(trashMembers).flatMap(({ undo, view, swipe }) => [undo, view, swipe]),
     ...Object.values(notebookMembers).flatMap((perProject) => Object.values(perProject)),
     ...Object.values(motionMembers),

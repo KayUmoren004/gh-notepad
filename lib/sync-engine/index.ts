@@ -46,8 +46,9 @@
  *   good, emptied or purged, removed elsewhere, revived without its link, or
  *   given another id on another device at the same time); a push's deletion
  *   is stopped only once the push has landed. Of two notes carrying one share
- *   id, the one at the first path keeps it (`reconcile.ts`). `stopSharing`
- *   is the share dialog's Stop sharing.
+ *   id, the one this device already had carrying it keeps it; with none, or
+ *   more than one, none does and the link is stopped (`reconcile.ts`).
+ *   `stopSharing` is the share dialog's Stop sharing.
  * - Every notebook the member can open is synced, the personal one first:
  *   the list is asked for on start, every few minutes, and on demand
  *   (`refreshNotebooks`, after creating a notebook or accepting an

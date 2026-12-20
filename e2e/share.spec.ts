@@ -1,5 +1,5 @@
 import type { Locator, Page } from "@playwright/test";
-import { shareMembers } from "./support/env";
+import { copiedShareMembers, shareMembers } from "./support/env";
 import { expect, test } from "./support/fixtures";
 
 // Share links: a member publishes a read-only copy of a note that anyone with
@@ -114,4 +114,43 @@ test("a share link shows the note and its image to anyone, follows the next sync
   await page.keyboard.press("Escape");
   await synced(page);
   await expect(shareButton(page)).toBeVisible();
+});
+
+test("stopping sharing a note that carries another notebook's link says the link is still up, and names it", async ({
+  page,
+  browser,
+  fakeGitHub,
+  signInAs,
+  signInOnAnotherDevice,
+}, testInfo) => {
+  const { mine, theirs } = copiedShareMembers[testInfo.project.name];
+  // 16 random bytes as base64url, the shape of a share id.
+  const share = Buffer.from(crypto.getRandomValues(new Uint8Array(16))).toString("base64url");
+  const note = `---\nshare: ${share}\n---\nCopied from another notebook\n`;
+  for (const [login, path] of [
+    [theirs, "Theirs.md"],
+    [mine, "Copied.md"],
+  ]) {
+    await fakeGitHub.addUser({ login });
+    await fakeGitHub.addRepo({ owner: login, name: "my-notes", files: { [path]: note } });
+  }
+  // The other notebook publishes the link.
+  const theirPage = await signInOnAnotherDevice(theirs);
+  await expect(theirPage).toHaveURL("/notes");
+  const published = await theirPage.request.post(`/api/notebooks/${theirs}/my-notes/share`, { data: { branch: "main", path: "Theirs.md", id: share } });
+  expect(published.status()).toBe(201);
+
+  await signInAs(mine);
+  await page.getByRole("region", { name: "Notebooks" }).getByRole("button", { name: "Copied", exact: true }).click();
+  await shareButton(page, "Share, link active").click();
+  const dialog = page.getByRole("dialog", { name: "Share" });
+  await dialog.getByRole("button", { name: "Stop sharing" }).click();
+  await dialog.getByRole("button", { name: "Stop sharing" }).click();
+
+  await expect(dialog.getByText("Not shared")).toBeVisible();
+  await expect(dialog.getByRole("alert")).toContainText("belongs to another notebook");
+  await expect(dialog.getByRole("alert")).toContainText(share);
+  const visitor = await browser.newContext();
+  expect((await visitor.request.get(new URL(`/s/${share}`, page.url()).toString())).status()).toBe(200);
+  await visitor.close();
 });
