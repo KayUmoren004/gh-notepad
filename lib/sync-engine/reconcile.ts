@@ -42,6 +42,10 @@ export interface Reconciliation {
  *   the share link the note had (`share.ts` stops it for good before the pull
  *   is applied, since no note carries its id any more).
  * - A device note whose path a remote note now holds is re-titled ("Title 2").
+ * - Two notes carrying one share id (a file copied outside the app): the one
+ *   at the first path, by code units so every device picks the same one,
+ *   owns it; the others come in without it and go back without it, like a
+ *   conflict copy, so the link serves and follows one note.
  */
 export function reconcile(
   records: readonly SyncRecord[],
@@ -59,6 +63,7 @@ export function reconcile(
   const claimedIds = new Set<string>();
   const changes = new Map<string, Extract<PullChange, { device: unknown }> | Extract<PullChange, { remove: true }>>();
   const unmerged: { record: SyncRecord; path: string; remote: RemoteNote }[] = [];
+  const disown = disowner(remote);
 
   for (const file of [...remote].sort((a, b) => a.path.localeCompare(b.path))) {
     const id = readNote(file.text).id;
@@ -75,15 +80,19 @@ export function reconcile(
       const free = (candidate: string) => !byId.has(candidate) && !changes.has(candidate);
       const fallback = ids.fallback(file.path);
       const key = id && free(id) ? id : free(fallback) ? fallback : ids.random();
-      changes.set(key, { id: key, base: file, device: { path: file.path, text: file.text } });
+      changes.set(key, { id: key, base: file, device: { path: file.path, text: disown(file, file.text) } });
       continue;
     }
 
     matched.add(record.id);
     const unchanged = record.base && record.base.sha === file.sha && record.base.path === file.path;
-    if (unchanged) continue;
+    if (unchanged) {
+      const text = disown(file, record.text);
+      if (text !== record.text) changes.set(record.id, { id: record.id, base: file, device: { path: record.path, text } });
+      continue;
+    }
     if (!record.dirty) {
-      changes.set(record.id, { id: record.id, base: file, device: { path: file.path, text: file.text } });
+      changes.set(record.id, { id: record.id, base: file, device: { path: file.path, text: disown(file, file.text) } });
     } else {
       const renamedHere = record.base !== null && record.path !== record.base.path;
       const path = renamedHere || record.base === null ? record.path : file.path;
@@ -91,7 +100,7 @@ export function reconcile(
       let text = merge?.text ?? record.text;
       // Renamed here while the notebook moved it to the Trash, it stays out of the Trash: no date of being trashed either.
       if (!isTrashPath(path) && readNote(text).trashed !== null) text = writeNote(text, { trashed: "" });
-      changes.set(record.id, { id: record.id, base: file, device: { path, text } });
+      changes.set(record.id, { id: record.id, base: file, device: { path, text: disown(file, text) } });
       if (merge?.conflict) unmerged.push({ record, path, remote: file });
     }
   }
@@ -110,6 +119,28 @@ export function reconcile(
   const conflicts = conflictCopies(records, changes, unmerged, ids.random);
   const retitled = retitleCollisions(records, changes);
   return { changes: [...changes.values(), ...retitled], conflicts };
+}
+
+/**
+ * For the remote notes of one pull: `text` (the device's text of `file`)
+ * without the share id `file` carries, when a note at an earlier path carries
+ * it too; `text` as it is otherwise.
+ */
+function disowner(remote: readonly RemoteNote[]) {
+  const shares = new Map<string, string>();
+  const owners = new Map<string, string>();
+  for (const file of remote) {
+    const share = readNote(file.text).share;
+    if (!share) continue;
+    shares.set(file.path, share);
+    const owner = owners.get(share);
+    if (owner === undefined || file.path < owner) owners.set(share, file.path);
+  }
+  return (file: RemoteNote, text: string) => {
+    const share = shares.get(file.path);
+    if (!share || owners.get(share) === file.path || readNote(text).share !== share) return text;
+    return writeNote(text, { share: "" });
+  };
 }
 
 /** The notes as they will stand once `changes` are applied, by id. */

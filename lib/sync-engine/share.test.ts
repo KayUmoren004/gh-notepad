@@ -363,6 +363,30 @@ describe("share links of notes that leave", () => {
     expect(await publishedNote(world, share)).not.toBeNull();
   });
 
+  it("gives a second note carrying the same share id (a file copied outside the app) no link: one note owns it", async () => {
+    const world = createWorld();
+    const laptop = await world.signIn(member);
+    const { id, share } = await publishedFrom(laptop, "Original");
+    const text = world.github.files(member, notebook)["Original.md"];
+    world.github.commitFiles(member, notebook, { message: "Copy", files: { "Wiki/Original.md": text } });
+
+    await laptop.sync();
+    // Every device picks the same owner, the first path; the other note goes back without the id.
+    expect(readNote(world.github.files(member, notebook)["Wiki/Original.md"]).share).toBeNull();
+    expect(readNote(world.github.files(member, notebook)["Original.md"]).share).toBe(share);
+    const copy = [...laptop.store.getState().notes.values()].find((note) => note.path === "Wiki/Original.md");
+    expect(copy).toMatchObject({ share: null, synced: true });
+
+    // Editing the copy publishes nothing under the original's link, and trashing the original takes it down.
+    laptop.store.editBody(copy?.id ?? "", "The copy, edited\n");
+    await laptop.sync();
+    expect((await publishedNote(world, share))?.html).toContain("Original, for everyone");
+    laptop.store.trashNote(id);
+    await laptop.sync();
+    expect(await publishedNote(world, share)).toBeNull();
+    expect(laptop.engine.getStatus().state).toBe("idle");
+  });
+
   it("leaves the note in the notebook when its link can't be taken down, and does both with the next sync", async () => {
     const store = failingStore();
     const world = createWorld({ shareStore: store });
