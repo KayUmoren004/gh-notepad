@@ -61,7 +61,8 @@ function DialogContent({
     (popup: HTMLDivElement | null) => {
       const field = popup && !ownFocus ? initialTextField(popup) : null;
       const release = popup && field ? claimTypeAhead(field, popup) : undefined;
-      // The caller's ref gets the popup too.
+      // The caller's ref gets the popup too: `ref` is taken out of the props, which would otherwise replace this one.
+      // A ref returning a cleanup (React 19) is detached by it; an inline callback ref re-runs this on each render.
       let detach: (() => void) | undefined;
       if (typeof ref === "function") {
         const cleanup = ref(popup);

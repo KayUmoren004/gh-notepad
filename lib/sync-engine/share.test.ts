@@ -465,8 +465,8 @@ describe("share links of notes that leave", () => {
     const laptop = await world.signIn(member);
     const { id, share } = await publishedFrom(laptop, "Plan");
     // Two notes this device knows as carrying one share id: set directly here. A device has them when it synced a copy
-    // made outside the app before one note kept a duplicated share id (commit 4adad1e, "Let one note own a share id
-    // when a copied file carries it too"); the copy kept the id then. This setup can go once no such device remains.
+    // made outside the app before one note kept a duplicated share id (the change "Let one note own a share id when
+    // a copied file carries it too"); the copy kept the id then. This setup can go once no such device remains.
     const copy = laptop.store.createNote();
     laptop.store.rename(copy, "Plan copy");
     laptop.store.setShare(copy, share);
