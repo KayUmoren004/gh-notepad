@@ -43,7 +43,7 @@ Keep the existing OAuth App (github.com → Settings → Developer settings → 
 
 ## 4. Smoke test with a real account
 
-Use your own account on a desktop browser, plus a phone and a second GitHub account where noted.
+Use your own account on a desktop browser, plus a phone and a second GitHub account where noted. A script runs this section by itself in Playwright browsers on your Mac (once: `npm ci` and `npx playwright install chromium webkit`). First `npm run smoke:login -- --app <url>` opens a browser where you sign in with GitHub as the owner, then as a second account that isn't on the allow list; it saves both sign-ins under `manual-results/.auth/`. Then `npm run smoke -- --app <url>` runs every check below that can be automated, cleans up what it created, and writes `manual-results/smoke-<time>/results.md` (copied to the clipboard). Install the GitHub CLI and sign in as the owner (`gh auth login`, plus `gh auth refresh -s delete_repo` so the cleanup can delete the test shared notebook). `--redeploy` adds the update prompt check, which redeploys production. `npm run smoke -- --help` lists the options.
 
 - [ ] **Sign in**: the landing page loads signed out; "Sign in with GitHub" shows the consent screen and lands on `/notes`. `my-notes` exists on GitHub and is private.
 - [ ] **Access gate** (second account not on the allow list): it lands on the invite-only screen.
@@ -63,7 +63,7 @@ Use your own account on a desktop browser, plus a phone and a second GitHub acco
 
 ## 5. Checks on real phones
 
-Emulation can't show these. Check on an iPhone (Safari, and the installed app) and an Android phone (Chrome).
+Emulation can't show these. Check on an iPhone (Safari, and the installed app) and an Android phone (Chrome). For a first pass on a Mac, `npm run devices` runs them itself on an iPhone and an iPad in Xcode's Simulator (Safari, through `safaridriver`) and an Android emulator (Chrome, through Playwright), measuring each check in the page and writing `manual-results/devices-<time>/results.md` with screenshots (copied to the clipboard at the end); what it can't drive (Add to Home Screen, and on iOS the offline start) it marks MANUAL with the steps. One time: `npx playwright install chromium`, `safaridriver --enable`, Remote Automation on in each simulator's Settings → Safari → Advanced, and an AVD with a Google APIs or Google Play image (on Google Play, Chrome's "Enable command line on non-rooted devices" flag, which the run opens for you); then `npm run devices:login` once to save a sign-in the simulators reuse (or sign in on each simulator when asked). `npm run devices -- --help` lists the options. A simulator doesn't replace the real phones (touch feel, older-phone speed).
 
 - [ ] **No zoom on focus** in the palette search, note title, tag field, rich-text body, source mode, link field, dialog inputs and the tree's rename field, including landscape on a large iPhone and on an iPad.
 - [ ] **No gray tap flash** on tree rows, toolbar buttons, Recent rows and chips; **no stuck hover** after tapping tree rows, "…" buttons, toolbar buttons and History rows.

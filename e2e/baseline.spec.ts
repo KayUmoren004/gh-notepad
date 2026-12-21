@@ -99,6 +99,33 @@ test("the app shell fills the dynamic viewport", async ({ page, signInAs }) => {
   expect(shell).toBe(viewport);
 });
 
+test("on a phone the browser chrome takes the colour of the screen shown: the sidebar's at home, the editor's in a note", async ({
+  page,
+  signInAs,
+  isMobile,
+}) => {
+  const themeColor = page.locator('meta[name="theme-color"]');
+  await signInAs(members.allowed);
+  await expect(page).toHaveURL("/notes");
+  // One colour at a time, for Android Chrome's toolbar and Safari's status bar alike.
+  await expect(themeColor).toHaveCount(1);
+  const sidebar = await page.getByRole("complementary", { name: "Sidebar" }).evaluate((element) => getComputedStyle(element).backgroundColor);
+  const editor = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
+  const rgbOf = (hex: string) => `rgb(${[1, 3, 5].map((start) => parseInt(hex.slice(start, start + 2), 16)).join(", ")})`;
+
+  // Desktop shows the sidebar beside the note under one toolbar: the page's background throughout.
+  const home = isMobile ? sidebar : editor;
+  await expect.poll(async () => rgbOf((await themeColor.getAttribute("content")) ?? "")).toBe(home);
+
+  await page.getByRole("button", { name: "New note" }).click();
+  await expect(page.getByRole("textbox", { name: "Title" })).toBeFocused();
+  await expect.poll(async () => rgbOf((await themeColor.getAttribute("content")) ?? "")).toBe(editor);
+
+  await page.goBack();
+  await expect(page).toHaveURL("/notes");
+  await expect.poll(async () => rgbOf((await themeColor.getAttribute("content")) ?? "")).toBe(home);
+});
+
 test("specs run without the service worker unless they opt in", async ({ page }) => {
   await page.goto("/");
 

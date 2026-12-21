@@ -1,0 +1,381 @@
+/**
+ * `npm run devices`: the phone checks of docs/release-checklist.md section 5,
+ * run by the script itself on the owner's Mac, on an iPhone and an iPad in
+ * Xcode's Simulator (Safari, through safaridriver) and an Android emulator
+ * (Chrome, through Playwright's `_android`). It measures each check in the page
+ * (probes.ts), judges it against explicit thresholds (checks.ts) and writes
+ * manual-results/devices-<time>/results.md, results.json and screenshots.
+ *
+ * `npm run devices -- --self-test` runs every check through Playwright's own
+ * emulated devices against a local build and the fake GitHub (self-test.ts).
+ * `npm run devices:login` saves a sign-in for the simulators to reuse. Run with
+ * `--help` for everything else.
+ */
+import { chmodSync, existsSync, mkdirSync, readFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { createInterface } from "node:readline/promises";
+import { chromium } from "playwright";
+import { AndroidEmulator, androidTools } from "./android";
+import { DeviceChecks, type DeviceProfile, type RunContext } from "./checks";
+import { bootSimulator, chooseSimulator, listSimulators, SafariDriver, SafariTransport, shutdownSimulator, simctlAvailable, type SessionCookie, type Simulator } from "./ios";
+import { copyToClipboard, createResultsDir, writeResults, type CheckResult } from "./results";
+import { selfTest } from "./self-test";
+import { probe, sleep, waitFor, type Transport } from "./transport";
+
+const root = resolve(__dirname, "..", "..");
+const authFile = join(root, "manual-results", ".auth", "devices.json");
+
+const help = `Usage: npm run devices -- [options]
+
+Runs the phone checks (docs/release-checklist.md section 5) on simulators,
+driving Safari and Chrome itself, and writes manual-results/devices-<time>/.
+
+One time, on the Mac:
+  npm ci
+  npx playwright install chromium        (for devices:login)
+  safaridriver --enable                  (asks for your password)
+  Xcode with an iOS runtime (an iPhone and an iPad simulator), and in each
+  simulator: Settings → Safari → Advanced → Remote Automation on
+  Android Studio with an AVD whose image has Chrome ("Google APIs" or "Google
+  Play"); on a Google Play image, Chrome's chrome://flags "Enable command line
+  on non-rooted devices" on (the run opens it for you when it's needed)
+  Optional, for landscape on iOS: allow your terminal under System Settings →
+  Privacy & Security → Accessibility, so the run can press Simulator's Rotate
+
+Then:
+  npm run devices:login                  sign in once in a browser window; the
+                                         simulators reuse it (or sign in on
+                                         each simulator when asked)
+  npm run devices                        run everything
+
+Options:
+  --url <url>        the deployment (default: DEVICES_APP_URL, or NEXT_PUBLIC_APP_URL
+                     from the environment or .env.local / .env.production.local)
+  --only <list>      iphone,ipad,android (default: whatever this Mac has; with
+                     --self-test: pixel-7,iphone-15-pro,ipad-pro-11)
+  --iphone <name>    simulator name or UDID (default: a booted iPhone, else the
+                     newest large one)
+  --ipad <name>      simulator name or UDID
+  --avd <name>       AVD to boot when no emulator is running
+  --checks <ids>     only these checks, e.g. 5.08,5.12 (test data and clean-up
+                     always run)
+  --yes              don't ask before creating the test notes
+  --self-test        run every check on Playwright's emulated devices against a
+                     local build and the fake GitHub (no simulators needed)
+  --no-build         with --self-test: reuse the existing .next build
+  --help             this text
+
+The run creates two notes per device named "Devices <run id> …" (one with a
+tag and a share link), and removes them at the end: share link stopped, notes
+deleted and emptied from the Trash. It touches nothing else.`;
+
+interface Options {
+  url?: string;
+  only?: string[];
+  iphone?: string;
+  ipad?: string;
+  avd?: string;
+  checks?: string[];
+  yes: boolean;
+  selfTest: boolean;
+  build: boolean;
+  login: boolean;
+  help: boolean;
+}
+
+function parse(argv: string[]): Options {
+  const options: Options = { yes: false, selfTest: false, build: true, login: false, help: false };
+  for (let index = 0; index < argv.length; index++) {
+    const arg = argv[index];
+    const next = () => {
+      const value = argv[++index];
+      if (!value) throw new Error(`${arg} needs a value`);
+      return value;
+    };
+    if (arg === "--url") options.url = next();
+    else if (arg === "--only") options.only = next().split(",").map((value) => value.trim().toLowerCase());
+    else if (arg === "--iphone") options.iphone = next();
+    else if (arg === "--ipad") options.ipad = next();
+    else if (arg === "--avd") options.avd = next();
+    else if (arg === "--checks") options.checks = next().split(",").map((value) => value.trim());
+    else if (arg === "--yes" || arg === "-y") options.yes = true;
+    else if (arg === "--self-test") options.selfTest = true;
+    else if (arg === "--no-build") options.build = false;
+    else if (arg === "--login") options.login = true;
+    else if (arg === "--help" || arg === "-h") options.help = true;
+    else throw new Error(`Unknown option ${arg} (see --help)`);
+  }
+  return options;
+}
+
+const log = (line: string) => console.log(line);
+
+function appUrlFrom(options: Options): string | null {
+  const fromFiles = () => {
+    for (const file of [".env.local", ".env.production.local", ".env.production", ".env"]) {
+      const path = join(root, file);
+      if (!existsSync(path)) continue;
+      const match = /^\s*NEXT_PUBLIC_APP_URL\s*=\s*["']?([^"'\s#]+)/m.exec(readFileSync(path, "utf8"));
+      if (match) return match[1];
+    }
+    return null;
+  };
+  const url = options.url ?? process.env.DEVICES_APP_URL ?? process.env.NEXT_PUBLIC_APP_URL ?? fromFiles();
+  if (!url) return null;
+  return new URL(url).origin;
+}
+
+function runIdOf(date: Date) {
+  const pad = (value: number) => String(value).padStart(2, "0");
+  return `${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}-${pad(date.getHours())}${pad(date.getMinutes())}`;
+}
+
+function savedCookies(appUrl: string): SessionCookie[] {
+  if (!existsSync(authFile)) return [];
+  try {
+    const state = JSON.parse(readFileSync(authFile, "utf8")) as { cookies?: SessionCookie[] };
+    const host = new URL(appUrl).hostname;
+    return (state.cookies ?? []).filter((cookie) => host === cookie.domain.replace(/^\./, "") || host.endsWith(cookie.domain));
+  } catch {
+    return [];
+  }
+}
+
+/** `devices:login`: a browser window on the deployment; the owner signs in; the sign-in is saved (mode 0600). */
+async function login(appUrl: string) {
+  if (!existsSync(chromium.executablePath())) {
+    console.error("Playwright's Chromium isn't installed: run `npx playwright install chromium` first.");
+    process.exit(1);
+  }
+  const browser = await chromium.launch({ headless: false });
+  const context = await browser.newContext();
+  const page = await context.newPage();
+  await page.goto(new URL("/notes", appUrl).href);
+  log(`Sign in to ${appUrl} in the browser window that just opened (waiting up to 10 minutes)…`);
+  const until = Date.now() + 600_000;
+  while (Date.now() < until) {
+    const signedIn = await page
+      .evaluate(() => location.pathname.startsWith("/notes") && document.querySelector("[data-app-shell]") !== null)
+      .catch(() => false);
+    if (signedIn) break;
+    await sleep(1000);
+  }
+  if (!(await page.evaluate(() => document.querySelector("[data-app-shell]") !== null).catch(() => false))) {
+    await browser.close();
+    console.error("Not signed in within 10 minutes; nothing saved.");
+    process.exit(1);
+  }
+  mkdirSync(dirname(authFile), { recursive: true });
+  await context.storageState({ path: authFile });
+  chmodSync(authFile, 0o600);
+  await browser.close();
+  log(`Saved the sign-in to ${authFile} (readable only by you). Now run: npm run devices`);
+}
+
+/**
+ * Signs the device in: already signed in (the simulator kept it), or with the
+ * saved sign-in's cookies, or by asking the owner to sign in on the simulator
+ * and waiting until they have.
+ */
+async function ensureSignedIn(transport: Transport, appUrl: string, device: string, inject: ((cookies: SessionCookie[]) => Promise<void>) | null) {
+  const signedIn = async () => !!(await probe(transport, "state").catch(() => null))?.signedIn;
+  const settle = () => waitFor(signedIn, (value) => value, 10_000, 500);
+  await transport.goto(new URL("/notes", appUrl).href);
+  if (await settle()) return "already signed in";
+  const cookies = savedCookies(appUrl);
+  if (inject && cookies.length > 0) {
+    await transport.goto(new URL("/invite-only", appUrl).href);
+    await inject(cookies);
+    await transport.goto(new URL("/notes", appUrl).href);
+    if (await settle()) return "signed in with the saved sign-in (npm run devices:login)";
+    log("  The saved sign-in didn't work (it may have expired): run `npm run devices:login` again, or sign in on the device now.");
+  }
+  log(`  >>> Sign in on ${device}: in its browser, tap "Sign in with GitHub" and finish GitHub's sign-in. Waiting up to 20 minutes…`);
+  log("      (If the simulator's Safari won't take your taps while it is under automation, stop this run and use `npm run devices:login` instead.)");
+  const done = await waitFor(signedIn, (value) => value, 1_200_000, 3000);
+  if (!done) throw new Error(`${device} wasn't signed in within 20 minutes`);
+  return "signed in on the device";
+}
+
+async function confirm(plan: string[], options: Options) {
+  log("\nThe run will create, on your real account, and remove at the end:");
+  for (const line of plan) log(`  - ${line}`);
+  log("It touches nothing else.");
+  if (options.yes) return;
+  const prompt = createInterface({ input: process.stdin, output: process.stdout });
+  const answer = (await prompt.question("Go ahead? [y/N] ")).trim().toLowerCase();
+  prompt.close();
+  if (answer !== "y" && answer !== "yes") {
+    log("Stopped; nothing was created.");
+    process.exit(0);
+  }
+}
+
+const iosManual = {
+  landscape:
+    "turn the simulator with Device → Rotate Right (⌘→) and run again, or let the run press it: allow your terminal under System Settings → Privacy & Security → Accessibility. Send a screenshot of the notes and of a note in landscape.",
+  reducedMotion:
+    "in the simulator turn on Settings → Accessibility → Motion → Reduce Motion, open a note and the History sheet, and check they fade instead of sliding (send a screen recording if not).",
+  offline:
+    "WebDriver can't take only the simulator offline (it shares the Mac's network): after Add to Home Screen, open the installed app once online, turn the Mac's Wi-Fi off, and open the app again from the home screen: the notes should show.",
+  install:
+    "Add to Home Screen is Safari's own share sheet, which WebDriver can't reach: in Safari tap Share → Add to Home Screen, open the app from the home screen, check its status bar and the Update available notice clear the notch and home indicator, then the offline start above.",
+};
+
+const androidManual = {
+  landscape: "turn the emulator with its rotate button and run again.",
+  reducedMotion: "turn on Settings → Accessibility → Remove animations, then check a note opens with a fade.",
+  offline: "the emulator's Chrome went offline through Playwright above.",
+  install: "Install app is Chrome's own menu, which Playwright can't press: in Chrome's ⋮ menu tap Install app (or Add to Home screen), open it from the home screen, and check it opens offline (turn on airplane mode).",
+};
+
+async function realRun(options: Options, appUrl: string) {
+  const started = new Date();
+  const runId = runIdOf(started);
+  const wants = (name: string) => !options.only || options.only.includes(name);
+  const haveSimctl = process.platform === "darwin" && (await simctlAvailable());
+  const haveSafariDriver = existsSync("/usr/bin/safaridriver");
+  const tools = androidTools();
+
+  // Prerequisites, one line each.
+  const problems: string[] = [];
+  let simulators: Simulator[] = [];
+  if (wants("iphone") || wants("ipad")) {
+    if (!haveSimctl) problems.push("iOS: Xcode's simulator tools (xcrun simctl) aren't available: install Xcode and an iOS runtime, or pass --only android.");
+    else if (!haveSafariDriver) problems.push("iOS: /usr/bin/safaridriver is missing (it comes with Safari on macOS).");
+    else simulators = await listSimulators();
+  }
+  const iphone = haveSimctl && wants("iphone") ? chooseSimulator(simulators, "iPhone", options.iphone) : null;
+  const ipad = haveSimctl && wants("ipad") ? chooseSimulator(simulators, "iPad", options.ipad) : null;
+  if (haveSimctl && haveSafariDriver && wants("iphone") && !iphone) problems.push(`iOS: no iPhone simulator${options.iphone ? ` named ${options.iphone}` : ""} (Xcode → Window → Devices and Simulators).`);
+  if (haveSimctl && haveSafariDriver && wants("ipad") && !ipad) problems.push(`iPadOS: no iPad simulator${options.ipad ? ` named ${options.ipad}` : ""}.`);
+  if (wants("android") && !tools) problems.push("Android: no SDK found (ANDROID_HOME, ~/Library/Android/sdk) with platform-tools/adb and emulator/emulator: install Android Studio, or pass --only iphone,ipad.");
+  const targets = [iphone && "iphone", ipad && "ipad", wants("android") && tools && "android"].filter(Boolean) as string[];
+  for (const problem of problems) console.error(`✗ ${problem}`);
+  if (targets.length === 0) {
+    console.error("Nothing to run on.");
+    process.exit(1);
+  }
+  if (problems.length > 0 && options.only) process.exit(1);
+
+  log(`App: ${appUrl}\nRun id: ${runId}\nDevices: ${[iphone?.name, ipad?.name, targets.includes("android") ? "Android emulator" : null].filter(Boolean).join(", ")}`);
+  if (savedCookies(appUrl).length > 0) log(`Saved sign-in: ${authFile}`);
+  const run: RunContext = { id: runId, dir: "", appUrl };
+  const slugs = targets.map((target) => (target === "iphone" ? "iphone" : target === "ipad" ? "ipad" : "android"));
+  await confirm(
+    slugs.flatMap((slug) => DeviceChecks.plan(run, slug)),
+    options,
+  );
+  run.dir = createResultsDir(root, started);
+
+  const results: CheckResult[] = [];
+  const environment: string[] = [];
+  let driver: SafariDriver | null = null;
+  try {
+    for (const [simulator, form] of [
+      [iphone, "phone"],
+      [ipad, "tablet"],
+    ] as const) {
+      if (!simulator) continue;
+      driver ??= await SafariDriver.start(Number(process.env.DEVICES_SAFARIDRIVER_PORT ?? 4444));
+      log(`\n${simulator.name} (iOS ${simulator.os})`);
+      const booted = await bootSimulator(simulator, log);
+      const transport = new SafariTransport(driver, simulator, log);
+      const slug = form === "phone" ? "iphone" : "ipad";
+      try {
+        await transport.open();
+        const how = await ensureSignedIn(transport, appUrl, `the ${simulator.name} simulator`, async (cookies) => {
+          transport.cookies = cookies;
+          await transport.addCookies(cookies);
+        });
+        log(`  ${how}`);
+        const state = await probe(transport, "state");
+        environment.push(`${form === "phone" ? "iphone" : "ipad"}: ${simulator.name}, iOS ${simulator.os}, Safari (${state.userAgent.match(/Version\/[\d.]+/)?.[0] ?? "version unknown"}), viewport ${state.viewport.innerWidth}×${state.viewport.innerHeight} @${state.viewport.dpr}x, driven by safaridriver`);
+        const profile: DeviceProfile = {
+          name: `${simulator.name} (iOS ${simulator.os}), Safari`,
+          slug,
+          platform: "ios",
+          form,
+          large: form === "tablet" || /Pro Max|Plus/.test(simulator.name),
+          manual: iosManual,
+        };
+        results.push(...(await new DeviceChecks(transport, profile, run, log, options.checks ?? null).runAll()));
+      } catch (error) {
+        console.error(`  ${error instanceof Error ? error.message : String(error)}`);
+        results.push({ id: "5.00", title: "Start", device: `${simulator.name} (iOS ${simulator.os}), Safari`, status: "FAIL", reason: null, steps: [{ ok: false, text: error instanceof Error ? error.message.split("\n")[0] : String(error) }], screenshots: [] });
+      } finally {
+        await transport.close();
+        // Rotation goes to the frontmost Simulator window: the next simulator's must be the only one.
+        if (booted) await shutdownSimulator(simulator);
+      }
+    }
+  } finally {
+    driver?.stop();
+  }
+
+  if (targets.includes("android") && tools) {
+    log("\nAndroid emulator");
+    let emulator: AndroidEmulator | null = null;
+    try {
+      emulator = await AndroidEmulator.start(tools, options.avd, log);
+      const { name, buildType, chrome } = await emulator.describe();
+      if (chrome === "not installed") throw new Error(`${name}: Chrome isn't installed on this AVD; use a "Google APIs" or "Google Play" system image`);
+      await emulator.saveSettings();
+      await emulator.launchChrome(buildType);
+      const transport = emulator.transport(appUrl);
+      const how = await ensureSignedIn(transport, appUrl, `the Android emulator (${name})`, async (cookies) => {
+        await transport.context.addCookies(cookies.map((cookie) => ({ ...cookie, expires: cookie.expires > 0 ? cookie.expires : -1 })));
+      });
+      log(`  ${how}`);
+      const state = await probe(transport, "state");
+      environment.push(`android: ${name}, viewport ${state.viewport.innerWidth}×${state.viewport.innerHeight} @${state.viewport.dpr}x, driven by Playwright _android`);
+      const profile: DeviceProfile = { name, slug: "android", platform: "android", form: "phone", large: false, manual: androidManual };
+      results.push(...(await new DeviceChecks(transport, profile, run, log, options.checks ?? null).runAll()));
+    } catch (error) {
+      console.error(`  ${error instanceof Error ? error.message : String(error)}`);
+      results.push({ id: "5.00", title: "Start", device: emulator?.name || "Android emulator", status: "FAIL", reason: null, steps: [{ ok: false, text: error instanceof Error ? error.message.split("\n")[0] : String(error) }], screenshots: [] });
+    } finally {
+      await emulator?.restoreSettings().catch(() => undefined);
+      await emulator?.close();
+    }
+  }
+  finish(run.dir, { app: appUrl, environment }, results, started);
+}
+
+function finish(dir: string, info: { app: string; environment: string[] }, results: CheckResult[], started: Date) {
+  const markdown = writeResults(root, dir, info, results, started);
+  const failed = results.filter((result) => result.status === "FAIL").length;
+  log(`\nResults: ${join(dir, "results.md")}`);
+  if (copyToClipboard(markdown)) log("Copied results.md to the clipboard: paste it back, with any screenshot a failure names.");
+  process.exitCode = failed > 0 ? 1 : 0;
+}
+
+async function main() {
+  const options = parse(process.argv.slice(2));
+  if (options.help) {
+    log(help);
+    return;
+  }
+  if (options.selfTest) {
+    const started = new Date();
+    const dir = createResultsDir(root, started);
+    const { results, environment, app } = await selfTest({ root, dir, runId: runIdOf(started), build: options.build, log, only: options.only ?? null, checks: options.checks ?? null });
+    finish(dir, { app, environment }, results, started);
+    return;
+  }
+  const appUrl = appUrlFrom(options);
+  if (!appUrl) {
+    console.error("✗ No app URL: pass --url https://your-deployment, or set DEVICES_APP_URL (or NEXT_PUBLIC_APP_URL in .env.local).");
+    process.exit(1);
+  }
+  if (options.login) {
+    await login(appUrl);
+    return;
+  }
+  await realRun(options, appUrl);
+}
+
+main().catch((error: unknown) => {
+  console.error(error instanceof Error ? error.message : String(error));
+  process.exit(1);
+});

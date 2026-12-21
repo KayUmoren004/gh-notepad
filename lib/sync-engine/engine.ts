@@ -15,7 +15,7 @@ import { attachmentUnits, stageAttachments, withAttachments } from "./attachment
 import { batchMessage, planBatches } from "./batches";
 import { reconcileFolders } from "./folders";
 import { migrationUnits, planMigration, type MigrationReport, type PendingMigration } from "./migration";
-import { planPush } from "./push";
+import { planPush, waitsForTitle } from "./push";
 import { reconcile, type RemoteNote } from "./reconcile";
 import { createShareLinks, type StopOutcome } from "./share";
 
@@ -365,7 +365,8 @@ export function createSyncEngine({
     store.sync.purge(id, timers.now());
     const records = store.sync.records(id);
     const folderRecords = store.sync.folders(id);
-    const dirty = records.filter((record) => record.dirty);
+    // A note made here that is still untitled and empty waits for a title (or content) before it goes.
+    const dirty = records.filter((record) => record.dirty && !waitsForTitle(record));
     // Folders kept while empty whose markers must be added or moved, and what moved since the last push.
     const folders = { dirty: folderRecords.filter((record) => record.dirty), moves: store.sync.folderMoves(id) };
     // Notes and folders deleted from the Trash for good, still in the notebook until this push removes them.

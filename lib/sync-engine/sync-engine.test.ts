@@ -637,6 +637,32 @@ describe("scheduling", () => {
     expect(readNote(world.github.files(member, notebook)["Typing.md"]).body).toBe("a".repeat(21));
     laptop.engine.stop();
   });
+
+  it("a new note whose title is typed a key at a time lands in one commit, under the whole title", async () => {
+    const timers = manualTimers();
+    const world = createWorld();
+    const laptop = await world.signIn(member, { timers });
+    laptop.engine.start();
+    await settled(laptop.engine);
+    const before = world.github.commits(member, notebook).length;
+
+    // As the app does: the note is made and opened, and opening a note asks for a sync.
+    const id = laptop.store.createNote();
+    let done = settled(laptop.engine);
+    laptop.engine.requestSync();
+    await done;
+    for (const typed of ["G", "Gr", "Gro", "Groc", "Groce", "Grocer", "Grocerie", "Groceries"]) {
+      laptop.store.rename(id, typed);
+      timers.advance(300);
+    }
+    done = settled(laptop.engine);
+    timers.advance(3_000);
+    await done;
+
+    const commits = world.github.commits(member, notebook);
+    expect(commits.slice(0, commits.length - before).map((commit) => commit.message)).toEqual(['Add "Groceries"']);
+    laptop.engine.stop();
+  });
 });
 
 describe("the personal notebook", () => {

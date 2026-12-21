@@ -38,6 +38,7 @@ export {
   folderOfPath,
   isNotePath,
   isSafePath,
+  isUntitled,
   notePath,
   sanitizeTitle,
   titleOfPath,

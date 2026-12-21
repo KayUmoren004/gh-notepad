@@ -2,7 +2,8 @@
 
 import { Trash2 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
-import { DESKTOP, newNoteShortcutLabel, NoteScreen, Sidebar, SidebarProvider, TopBar, useMediaQuery, useNoteRoute, useShortcuts, useSidebar, type BackHandler, type ScreenPhase } from "@/components/shell";
+import { DESKTOP, newNoteShortcutLabel, NoteScreen, Sidebar, SidebarProvider, TopBar, useMediaQuery, useNoteRoute, useShortcuts, useSidebar, useThemeColor, type BackHandler, type ScreenPhase } from "@/components/shell";
+import { themeColors } from "@/app/theme-colors";
 import { CommandPalette, usePaletteAction } from "@/components/palette";
 import { SharingAvailableProvider } from "@/components/share";
 import { TrashView } from "@/components/trash";
@@ -79,6 +80,8 @@ function Shell({ member }: { member: ShellMember }) {
   const noteOpen = route.noteId !== null;
   // A note or the Trash: what the note screen shows.
   const screenOpen = noteOpen || route.trash;
+  // The browser's toolbar and status bar blend with the top of the screen: on a phone the sidebar at home, the page in a note.
+  useThemeColor({ phone: screenOpen ? themeColors.background : themeColors.sidebar, desktop: themeColors.background });
 
   const show = useCallback(
     (id: string, { instant = false } = {}) => {
@@ -94,9 +97,12 @@ function Shell({ member }: { member: ShellMember }) {
     ({ instant = false, notebook }: { instant?: boolean; notebook?: string } = {}) => {
       const id = store.createNote({ notebook });
       setCreatedId(id);
-      show(id, { instant });
+      setAnimate(!instant);
+      // No sync asked for here: one running while the title is typed would push the part typed so far.
+      // The edit itself schedules the next sync, after typing pauses (the sync engine's typing pause).
+      route.open(id);
     },
-    [store, show],
+    [store, route],
   );
   const back = useCallback(({ instant = false }: { instant?: boolean } = {}) => {
     setAnimate(!instant);

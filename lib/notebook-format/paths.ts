@@ -1,6 +1,13 @@
 /** The title a note gets when it has none. */
 export const UNTITLED = "Untitled";
 
+const UNTITLED_TITLES = new RegExp(`^${UNTITLED}(?: (?:[2-9]|[1-9][0-9]+))?$`);
+
+/** Whether `title` is one a new note gets before it is named: "Untitled", or "Untitled 2" and on beside others. */
+export function isUntitled(title: string): boolean {
+  return UNTITLED_TITLES.test(title);
+}
+
 /** File names stay well under the 255-byte limit of common file systems, leaving room for " 2" and ".md". */
 const MAX_TITLE_BYTES = 200;
 

@@ -9,7 +9,9 @@
  *   `moveFolder`): a folder made here is kept even while empty (a `.gitkeep`
  *   in the notebook), and moving one moves every note in it, ids kept.
  * - Writes change memory at once and reach IndexedDB in a short trailing
- *   write, flushed straight away when the tab is hidden or the page unloads.
+ *   write, flushed straight away when the tab is hidden or the page unloads,
+ *   and committed before the flush returns, so an edit the page shows outlasts
+ *   a reload or tab close straight after it.
  * - `sync` is the sync engine's side: records with their agreed versions, and
  *   applying pulls and pushes. The UI reads where a notebook is through
  *   `notebookRef` and `notebookHead`, never through `sync`.

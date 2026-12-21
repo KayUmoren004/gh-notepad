@@ -8,6 +8,8 @@
  * - Desktop (`DESKTOP`): the sidebar beside a centred editor, collapsible and
  *   remembered per device (`SidebarProvider`). Phone: the sidebar is the home
  *   screen and `NoteScreen` pushes the note over it.
+ * - On a phone the browser's toolbar and status bar take the colour of the
+ *   screen shown (`useThemeColor`): the sidebar's at home, the page's in a note.
  * - The tree is virtualised, so notebooks with thousands of notes scroll smoothly.
  * - Folders: "New folder" (`NewFolderDialog`), inline renames, and moving by
  *   drag and drop on desktop (`tree-drag.ts`) or the Move to… sheet
@@ -33,4 +35,5 @@ export { NoteScreen, type NoteScreenProps, type ScreenPhase } from "./note-scree
 export { useShortcuts } from "./shortcuts";
 export { Sidebar, type SidebarProps } from "./sidebar";
 export { SidebarProvider, useOptionalSidebar, useSidebar, type SidebarState } from "./sidebar-state";
+export { useThemeColor } from "./theme-color";
 export { TopBar, type BackHandler, type TopBarProps } from "./top-bar";

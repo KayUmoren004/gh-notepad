@@ -136,6 +136,9 @@ test("a note with Markdown rich text mode can't show opens in source mode; switc
   // Switching notes syncs; on a phone the open note covers the list, so go back to it first.
   if (isMobile) await page.getByRole("button", { name: "Notes", exact: true }).click();
   await page.getByRole("button", { name: "New note" }).click();
+  // The new note is titled so it syncs too (an untitled empty one waits on the device): its Synced is the sync done.
+  await expect(page.getByRole("textbox", { name: "Title" })).toBeFocused();
+  await page.keyboard.type(`Other ${title}`);
   await expect(page.getByRole("status")).toHaveText("Synced", { timeout: 20_000 });
   expect((await fakeGitHub.files(member(), "my-notes"))[`${title}.md`]).toBe(body);
 
