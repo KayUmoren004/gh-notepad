@@ -8,17 +8,22 @@
  *
  * `npm run devices -- --self-test` runs every check through Playwright's own
  * emulated devices against a local build and the fake GitHub (self-test.ts).
- * `npm run devices:login` saves a sign-in for the simulators to reuse. Run with
- * `--help` for everything else.
+ * `npm run devices:login` saves a sign-in for the simulators to reuse.
+ * `npm run devices -- --diagnose` runs only the input calibration and a short
+ * smoke of the app flows on the simulators (diagnose.ts). Every session starts
+ * with the input calibration (calibrate.ts), whose outcome heads results.md.
+ * Run with `--help` for everything else.
  */
 import { chmodSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { chromium } from "playwright";
 import { AndroidEmulator, androidTools } from "./android";
+import { calibrateInput } from "./calibrate";
 import { DeviceChecks, type DeviceProfile, type RunContext } from "./checks";
 import { bootSimulator, chooseSimulator, listSimulators, SafariDriver, SafariTransport, shutdownSimulator, simctlAvailable, type SessionCookie, type Simulator } from "./ios";
-import { copyToClipboard, createResultsDir, writeResults, type CheckResult } from "./results";
+import { diagnoseDevice, diagnosePlan } from "./diagnose";
+import { copyToClipboard, createResultsDir, writeResults, type CheckResult, type RunInfo } from "./results";
 import { selfTest } from "./self-test";
 import { probe, sleep, waitFor, type Transport } from "./transport";
 
@@ -46,6 +51,11 @@ Then:
   npm run devices:login                  sign in once in a browser window; the
                                          simulators reuse it (or sign in on
                                          each simulator when asked)
+  npm run devices -- --diagnose          first, or when taps fail: only the input
+                                         calibration and a short smoke on the
+                                         simulators (palette and a new note by
+                                         tap, ⌘K on the iPad); results.md on the
+                                         clipboard
   npm run devices                        run everything
 
 Options:
@@ -63,11 +73,22 @@ Options:
   --self-test        run every check on Playwright's emulated devices against a
                      local build and the fake GitHub (no simulators needed)
   --no-build         with --self-test: reuse the existing .next build
+  --diagnose         on the iPhone and iPad simulators (or --only iphone / ipad):
+                     sign in, find out which input reaches the page, open the
+                     palette and create (and delete) a note by tap, ⌘K on the
+                     iPad; writes manual-results/devices-diagnose-<time>/
   --help             this text
 
 The run creates two notes per device named "Devices <run id> …" (one with a
 tag and a share link), and removes them at the end: share link stopped, notes
-deleted and emptied from the Trash. It touches nothing else.`;
+deleted and emptied from the Trash. It touches nothing else. --diagnose creates
+one note per simulator and deletes it for good straight away.
+
+Every session starts with an input calibration: a transparent layer over the
+page records what a tap delivers, tried as touch actions, mouse actions,
+WebDriver element click and a click from script; the run uses what works and
+names it in results.md (e.g. "iphone input: touch actions at CSS px"). Checks
+that need a held press or a swipe report MANUAL where only clicks get through.`;
 
 interface Options {
   url?: string;
@@ -78,13 +99,14 @@ interface Options {
   checks?: string[];
   yes: boolean;
   selfTest: boolean;
+  diagnose: boolean;
   build: boolean;
   login: boolean;
   help: boolean;
 }
 
 function parse(argv: string[]): Options {
-  const options: Options = { yes: false, selfTest: false, build: true, login: false, help: false };
+  const options: Options = { yes: false, selfTest: false, diagnose: false, build: true, login: false, help: false };
   for (let index = 0; index < argv.length; index++) {
     const arg = argv[index];
     const next = () => {
@@ -101,6 +123,7 @@ function parse(argv: string[]): Options {
     else if (arg === "--yes" || arg === "-y") options.yes = true;
     else if (arg === "--self-test") options.selfTest = true;
     else if (arg === "--no-build") options.build = false;
+    else if (arg === "--diagnose") options.diagnose = true;
     else if (arg === "--login") options.login = true;
     else if (arg === "--help" || arg === "-h") options.help = true;
     else throw new Error(`Unknown option ${arg} (see --help)`);
@@ -241,15 +264,26 @@ const androidManual = {
   install: "Install app is Chrome's own menu, which Playwright can't press: in Chrome's ⋮ menu tap Install app (or Add to Home screen), open it from the home screen, and check it opens offline (turn on airplane mode).",
 };
 
-async function realRun(options: Options, appUrl: string) {
-  const started = new Date();
-  const runId = runIdOf(started);
+/** The input calibration for one session: what it found goes to the terminal and to results.md's header. */
+async function calibrate(transport: Transport, slug: string, environment: string[]) {
+  try {
+    const calibration = await calibrateInput(transport);
+    log(`  input: ${calibration.summary}`);
+    for (const line of calibration.lines) log(`    ${line}`);
+    environment.push(`${slug} input: ${calibration.summary}`);
+    environment.push(`${slug} input tried: ${calibration.lines.join(" | ")}`);
+  } catch (error) {
+    const text = error instanceof Error ? error.message.split("\n")[0] : String(error);
+    log(`  input calibration failed (${text}); taps stay as they were`);
+    environment.push(`${slug} input: calibration failed (${text}); taps stay as touch actions`);
+  }
+}
+
+/** The simulators to use, and what's missing, for the iOS part of a run. */
+async function iosTargets(options: Options) {
   const wants = (name: string) => !options.only || options.only.includes(name);
   const haveSimctl = process.platform === "darwin" && (await simctlAvailable());
   const haveSafariDriver = existsSync("/usr/bin/safaridriver");
-  const tools = androidTools();
-
-  // Prerequisites, one line each.
   const problems: string[] = [];
   let simulators: Simulator[] = [];
   if (wants("iphone") || wants("ipad")) {
@@ -261,6 +295,108 @@ async function realRun(options: Options, appUrl: string) {
   const ipad = haveSimctl && wants("ipad") ? chooseSimulator(simulators, "iPad", options.ipad) : null;
   if (haveSimctl && haveSafariDriver && wants("iphone") && !iphone) problems.push(`iOS: no iPhone simulator${options.iphone ? ` named ${options.iphone}` : ""} (Xcode → Window → Devices and Simulators).`);
   if (haveSimctl && haveSafariDriver && wants("ipad") && !ipad) problems.push(`iPadOS: no iPad simulator${options.ipad ? ` named ${options.ipad}` : ""}.`);
+  return { iphone, ipad, problems };
+}
+
+/**
+ * Boots the simulator, starts Safari under automation, signs it in, and runs
+ * `body`; closes the session (and shuts down a simulator it booted) after.
+ */
+async function onSimulator(
+  driver: SafariDriver,
+  simulator: Simulator,
+  form: "phone" | "tablet",
+  appUrl: string,
+  environment: string[],
+  body: (transport: SafariTransport, slug: string) => Promise<void>,
+) {
+  log(`\n${simulator.name} (iOS ${simulator.os})`);
+  const booted = await bootSimulator(simulator, log);
+  const transport = new SafariTransport(driver, simulator, log);
+  const slug = form === "phone" ? "iphone" : "ipad";
+  try {
+    await transport.open();
+    const how = await ensureSignedIn(transport, appUrl, `the ${simulator.name} simulator`, async (cookies) => {
+      transport.cookies = cookies;
+      await transport.addCookies(cookies);
+    });
+    log(`  ${how}`);
+    const state = await probe(transport, "state");
+    environment.push(`${slug}: ${simulator.name}, iOS ${simulator.os}, Safari (${state.userAgent.match(/Version\/[\d.]+/)?.[0] ?? "version unknown"}), viewport ${state.viewport.innerWidth}×${state.viewport.innerHeight} @${state.viewport.dpr}x, driven by safaridriver`);
+    await body(transport, slug);
+  } finally {
+    await transport.close();
+    // Rotation goes to the frontmost Simulator window: the next simulator's must be the only one.
+    if (booted) await shutdownSimulator(simulator);
+  }
+}
+
+const startFailure = (device: string, error: unknown): CheckResult => ({
+  id: "5.00",
+  title: "Start",
+  device,
+  status: "FAIL",
+  reason: null,
+  steps: [{ ok: false, text: error instanceof Error ? error.message.split("\n")[0] : String(error) }],
+  screenshots: [],
+});
+
+/** `--diagnose`: the input calibration and a short smoke of the app flows, on the simulators only. */
+async function diagnose(options: Options, appUrl: string) {
+  const started = new Date();
+  const runId = runIdOf(started);
+  if (options.only?.includes("android")) console.error("✗ --diagnose runs on the iOS simulators only; leaving Android out.");
+  const { iphone, ipad, problems } = await iosTargets({ ...options, only: options.only?.filter((name) => name !== "android") ?? ["iphone", "ipad"] });
+  for (const problem of problems) console.error(`✗ ${problem}`);
+  const targets = [iphone && ([iphone, "phone"] as const), ipad && ([ipad, "tablet"] as const)].filter((entry) => !!entry);
+  if (targets.length === 0) {
+    console.error("Nothing to run on.");
+    process.exit(1);
+  }
+  log(`App: ${appUrl}\nRun id: ${runId}\nDiagnose on: ${targets.map(([simulator]) => simulator.name).join(", ")}`);
+  await confirm(
+    targets.flatMap(([, form]) => diagnosePlan(runId, form === "phone" ? "iphone" : "ipad")),
+    options,
+  );
+  const dir = createResultsDir(root, started, "devices-diagnose");
+  const results: CheckResult[] = [];
+  const environment: string[] = [];
+  const report: string[] = [];
+  const driver = await SafariDriver.start(Number(process.env.DEVICES_SAFARIDRIVER_PORT ?? 4444));
+  try {
+    for (const [simulator, form] of targets) {
+      const name = `${simulator.name} (iOS ${simulator.os}), Safari`;
+      try {
+        await onSimulator(driver, simulator, form, appUrl, environment, async (transport, slug) => {
+          const outcome = await diagnoseDevice(transport, { name, slug, form }, { id: runId, dir, appUrl }, log);
+          results.push(...outcome.results);
+          if (outcome.calibration) {
+            environment.push(`${slug} input: ${outcome.calibration.summary}`);
+          }
+          report.push(`${slug}: ${outcome.summary.join("; ")}`);
+        });
+      } catch (error) {
+        console.error(`  ${error instanceof Error ? error.message : String(error)}`);
+        results.push(startFailure(name, error));
+        report.push(`${form === "phone" ? "iphone" : "ipad"}: didn't start (${error instanceof Error ? error.message.split("\n")[0] : String(error)})`);
+      }
+    }
+  } finally {
+    driver.stop();
+  }
+  log("\nDiagnose:");
+  for (const line of report) log(`  ${line}`);
+  finish(dir, { app: appUrl, environment, kind: "devices-diagnose", title: "gh-notepad phone checks diagnose" }, results, started);
+}
+
+async function realRun(options: Options, appUrl: string) {
+  const started = new Date();
+  const runId = runIdOf(started);
+  const wants = (name: string) => !options.only || options.only.includes(name);
+  const tools = androidTools();
+
+  // Prerequisites, one line each.
+  const { iphone, ipad, problems } = await iosTargets(options);
   if (wants("android") && !tools) problems.push("Android: no SDK found (ANDROID_HOME, ~/Library/Android/sdk) with platform-tools/adb and emulator/emulator: install Android Studio, or pass --only iphone,ipad.");
   const targets = [iphone && "iphone", ipad && "ipad", wants("android") && tools && "android"].filter(Boolean) as string[];
   for (const problem of problems) console.error(`✗ ${problem}`);
@@ -290,35 +426,23 @@ async function realRun(options: Options, appUrl: string) {
     ] as const) {
       if (!simulator) continue;
       driver ??= await SafariDriver.start(Number(process.env.DEVICES_SAFARIDRIVER_PORT ?? 4444));
-      log(`\n${simulator.name} (iOS ${simulator.os})`);
-      const booted = await bootSimulator(simulator, log);
-      const transport = new SafariTransport(driver, simulator, log);
-      const slug = form === "phone" ? "iphone" : "ipad";
+      const name = `${simulator.name} (iOS ${simulator.os}), Safari`;
       try {
-        await transport.open();
-        const how = await ensureSignedIn(transport, appUrl, `the ${simulator.name} simulator`, async (cookies) => {
-          transport.cookies = cookies;
-          await transport.addCookies(cookies);
+        await onSimulator(driver, simulator, form, appUrl, environment, async (transport, slug) => {
+          await calibrate(transport, slug, environment);
+          const profile: DeviceProfile = {
+            name,
+            slug,
+            platform: "ios",
+            form,
+            large: form === "tablet" || /Pro Max|Plus/.test(simulator.name),
+            manual: iosManual,
+          };
+          results.push(...(await new DeviceChecks(transport, profile, run, log, options.checks ?? null).runAll()));
         });
-        log(`  ${how}`);
-        const state = await probe(transport, "state");
-        environment.push(`${form === "phone" ? "iphone" : "ipad"}: ${simulator.name}, iOS ${simulator.os}, Safari (${state.userAgent.match(/Version\/[\d.]+/)?.[0] ?? "version unknown"}), viewport ${state.viewport.innerWidth}×${state.viewport.innerHeight} @${state.viewport.dpr}x, driven by safaridriver`);
-        const profile: DeviceProfile = {
-          name: `${simulator.name} (iOS ${simulator.os}), Safari`,
-          slug,
-          platform: "ios",
-          form,
-          large: form === "tablet" || /Pro Max|Plus/.test(simulator.name),
-          manual: iosManual,
-        };
-        results.push(...(await new DeviceChecks(transport, profile, run, log, options.checks ?? null).runAll()));
       } catch (error) {
         console.error(`  ${error instanceof Error ? error.message : String(error)}`);
-        results.push({ id: "5.00", title: "Start", device: `${simulator.name} (iOS ${simulator.os}), Safari`, status: "FAIL", reason: null, steps: [{ ok: false, text: error instanceof Error ? error.message.split("\n")[0] : String(error) }], screenshots: [] });
-      } finally {
-        await transport.close();
-        // Rotation goes to the frontmost Simulator window: the next simulator's must be the only one.
-        if (booted) await shutdownSimulator(simulator);
+        results.push(startFailure(name, error));
       }
     }
   } finally {
@@ -341,11 +465,12 @@ async function realRun(options: Options, appUrl: string) {
       log(`  ${how}`);
       const state = await probe(transport, "state");
       environment.push(`android: ${name}, viewport ${state.viewport.innerWidth}×${state.viewport.innerHeight} @${state.viewport.dpr}x, driven by Playwright _android`);
+      await calibrate(transport, "android", environment);
       const profile: DeviceProfile = { name, slug: "android", platform: "android", form: "phone", large: false, manual: androidManual };
       results.push(...(await new DeviceChecks(transport, profile, run, log, options.checks ?? null).runAll()));
     } catch (error) {
       console.error(`  ${error instanceof Error ? error.message : String(error)}`);
-      results.push({ id: "5.00", title: "Start", device: emulator?.name || "Android emulator", status: "FAIL", reason: null, steps: [{ ok: false, text: error instanceof Error ? error.message.split("\n")[0] : String(error) }], screenshots: [] });
+      results.push(startFailure(emulator?.name || "Android emulator", error));
     } finally {
       await emulator?.restoreSettings().catch(() => undefined);
       await emulator?.close();
@@ -354,7 +479,7 @@ async function realRun(options: Options, appUrl: string) {
   finish(run.dir, { app: appUrl, environment }, results, started);
 }
 
-function finish(dir: string, info: { app: string; environment: string[] }, results: CheckResult[], started: Date) {
+function finish(dir: string, info: RunInfo, results: CheckResult[], started: Date) {
   const markdown = writeResults(root, dir, info, results, started);
   const failed = results.filter((result) => result.status === "FAIL").length;
   log(`\nResults: ${join(dir, "results.md")}`);
@@ -382,6 +507,10 @@ async function main() {
   }
   if (options.login) {
     await login(appUrl);
+    return;
+  }
+  if (options.diagnose) {
+    await diagnose(options, appUrl);
     return;
   }
   await realRun(options, appUrl);

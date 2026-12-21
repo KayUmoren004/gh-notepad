@@ -13,6 +13,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { chromium, devices, webkit, type Browser, type BrowserType } from "playwright";
+import { calibrateInput } from "./calibrate";
 import { DeviceChecks, type DeviceProfile, type RunContext } from "./checks";
 import { PlaywrightTransport } from "./playwright-transport";
 import type { CheckResult } from "./results";
@@ -230,6 +231,11 @@ export async function selfTest(options: SelfTestOptions): Promise<{ results: Che
           },
         });
         const profile: DeviceProfile = { ...device.profile, slug: `${device.profile.slug}-${engine.name.toLowerCase()}`, name, manual: selfTestManual };
+        // Measured only: a Playwright transport has no `useInput`, so nothing about it changes.
+        const calibration = await calibrateInput(transport);
+        log(`  input: ${calibration.summary}`);
+        environment.push(`${profile.slug} input: ${calibration.summary}`);
+        environment.push(`${profile.slug} input tried: ${calibration.lines.join(" | ")}`);
         const checks = new DeviceChecks(transport, profile, run, log, options.checks);
         results.push(...(await checks.runAll()));
         await transport.close();
