@@ -3,7 +3,7 @@ import { BlobNotFoundError, BlobPreconditionFailedError, del, get, put } from "@
 import { ShareStoreConflict, type ShareStore, type WriteCondition } from "./store";
 
 /**
- * A share store on Vercel Blob (`@vercel/blob` 2.9). Every key is a private
+ * A share store on Vercel Blob (`@vercel/blob` 3.x). Every key is a private
  * blob at `shares/<key>`, so nothing is reachable at a Blob URL: the app reads
  * it with its token. What `ShareStore` promises comes from the SDK as follows:
  *

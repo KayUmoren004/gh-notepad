@@ -10,7 +10,7 @@ import {
 } from ".";
 
 /**
- * Vercel Blob as `@vercel/blob` 2.9 describes it in its type declarations and
+ * Vercel Blob as `@vercel/blob` 3.x describes it in its type declarations and
  * changelog: `put` refuses an existing pathname unless `allowOverwrite`, and
  * with `ifMatch` writes only over that ETag, quoted as RFC 7232 has it
  * (`BlobPreconditionFailedError` otherwise); `put` answers the ETag from the
