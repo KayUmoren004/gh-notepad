@@ -207,8 +207,10 @@ export async function runSmoke(options: RunOptions): Promise<number> {
         `The smoke test signs in to ${app} as ${personal.owner} and creates, in ${personal.owner}/my-notes, notes and a folder named "Smoke ${runId} …",`,
         world.accounts.second ? `the shared notebook ${personal.owner}/smoke-${runId} with ${world.accounts.second} invited to it, ` : "",
         "share links for two of the notes, and edits made outside the app.",
-        `At the end it deletes all of it for good: every path with "${runId}" in it (Trash included), the attachments those notes added, their share links,`,
-        `the collaborator and invitation, and the repository smoke-${runId}${github.token ? "" : " (that needs the GitHub CLI; otherwise it is reported as left)"}.`,
+        `At the end it deletes all of it for good: every path with "${runId}" in it (Trash included), the attachments those notes added${world.accounts.second ? "," : " and"} their share links${world.accounts.second ? "," : "."}`,
+        world.accounts.second
+          ? `the collaborator and invitation, and the repository smoke-${runId}${github.token ? "" : " (that needs the GitHub CLI; otherwise it is reported as left)"}.`
+          : "",
         redeployer && !options.selfTest ? "With --redeploy it also redeploys production on Vercel." : "",
         "Nothing without the run id is touched.",
       ]
