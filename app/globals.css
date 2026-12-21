@@ -2,42 +2,205 @@
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
 
+/* Dark only. The root element carries `.dark`, so shadcn's `dark:` variants always apply. */
 @custom-variant dark (&:is(.dark *));
 
+/*
+ * `hover:` applies only to a precise pointer that can hover. Touch screens fake
+ * :hover on tap and leave it stuck; touch gets press feedback (`pressable`) instead.
+ */
+@custom-variant hover {
+  @media (hover: hover) and (pointer: fine) {
+    &:hover {
+      @slot;
+    }
+  }
+}
+
+/* ---------------------------------------------------------------- Motion */
+
+@theme {
+  /* Strong ease-out curves only; ease-in makes UI feel sluggish, so it doesn't exist here. */
+  --ease-*: initial;
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+  --default-transition-duration: 150ms;
+  --default-transition-timing-function: cubic-bezier(0.23, 1, 0.32, 1);
+
+  /*
+   * `animate-enter`: fade up into place. For screens and occasional surfaces, never for keyboard actions.
+   * The keyframes are `rise`, not `enter`: tw-animate-css's `animate-in` (popovers, dialogs) has its own
+   * `enter`, and only one of two same-named keyframes survives the build.
+   */
+  --animate-enter: rise var(--duration-enter) var(--ease-out) both;
+
+  @keyframes rise {
+    from {
+      opacity: 0;
+      transform: translateY(var(--enter-offset)) scale(var(--enter-scale));
+    }
+  }
+}
+
+:root {
+  /* Durations: UI motion stays under 300 ms. */
+  --duration-press: 120ms;
+  --duration-fast: 150ms;
+  --duration-base: 200ms;
+  --duration-enter: 250ms;
+
+  /* Movement. Reduced motion zeroes these, so anything built on them becomes a fade. */
+  --press-scale: 0.97;
+  --enter-offset: 0.5rem;
+  --enter-scale: 0.98;
+  /* How far a phone's note screen slides in from the right. */
+  --push-offset: 100%;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --press-scale: 1;
+    --enter-offset: 0px;
+    --enter-scale: 1;
+    --push-offset: 0px;
+  }
+}
+
+/*
+ * Press feedback: responds the moment a finger or button goes down, not on release.
+ * Pressables are controls, links among them (Recent rows, link buttons): a long
+ * press shows no iOS link preview or callout.
+ */
+@utility pressable {
+  -webkit-touch-callout: none;
+  transition-property: color, background-color, border-color, box-shadow, opacity, scale;
+  transition-duration: var(--duration-press);
+  transition-timing-function: var(--ease-out);
+
+  &:active:not(:disabled, [aria-disabled="true"]) {
+    scale: var(--press-scale);
+  }
+
+  /* Reduced motion keeps the press, as a fade instead of a scale. */
+  @media (prefers-reduced-motion: reduce) {
+    &:active:not(:disabled, [aria-disabled="true"]) {
+      opacity: 0.7;
+    }
+  }
+}
+
+/* ---------------------------------------------------------------- Safe areas */
+
+/* The viewport is `viewport-fit=cover`: chrome paints edge to edge and pads its content clear of notches. */
+@utility pt-safe {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+@utility pb-safe {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+@utility px-safe {
+  padding-left: env(safe-area-inset-left, 0px);
+  padding-right: env(safe-area-inset-right, 0px);
+}
+/*
+ * `pt-safe-4`, `pb-safe-8`: a spacing step plus the inset. `pt-2 pt-safe` would
+ * replace the 0.5rem with the inset (0 off-notch), not add to it.
+ */
+@utility pt-safe-* {
+  padding-top: calc(var(--spacing) * --value(number) + env(safe-area-inset-top, 0px));
+}
+@utility pb-safe-* {
+  padding-bottom: calc(var(--spacing) * --value(number) + env(safe-area-inset-bottom, 0px));
+}
+
+/* ---------------------------------------------------------------- Color */
+
+/*
+ * Warm grays with soft contrast: no pure black or white. What can't read these
+ * (the theme color, the manifest, the link-preview image) takes the same values
+ * from app/theme-colors.ts; change both together.
+ */
+:root {
+  --background: #191817;
+  --foreground: #e7e4df;
+  --card: #1f1e1c;
+  --card-foreground: #e7e4df;
+  --popover: #252422;
+  --popover-foreground: #e7e4df;
+  --primary: #e7e4df;
+  --primary-foreground: #191817;
+  --secondary: #2a2826;
+  --secondary-foreground: #e7e4df;
+  --muted: #2a2826;
+  --muted-foreground: #9d9890;
+  --accent: #2f2d2a;
+  --accent-foreground: #e7e4df;
+  --destructive: #e0695b;
+  --border: #2f2d2a;
+  --input: #3a3733;
+  --ring: #77726b;
+  --radius: 0.5rem;
+
+  --sidebar: #1f1e1c;
+  --sidebar-foreground: #e7e4df;
+  --sidebar-primary: #e7e4df;
+  --sidebar-primary-foreground: #191817;
+  --sidebar-accent: #2a2826;
+  --sidebar-accent-foreground: #e7e4df;
+  --sidebar-border: #2f2d2a;
+  --sidebar-ring: #77726b;
+
+  /* Lines a version added and removed, tinted at low opacity: the same muted green and red as code and destructive actions. */
+  --diff-added: #a9c48b;
+  --diff-removed: #e0695b;
+
+  /* Syntax highlighting in code blocks: muted warm hues that sit on `--card`. */
+  --code-keyword: #e0a370;
+  --code-string: #a9c48b;
+  --code-number: #d6a5c4;
+  --code-title: #8fb5d6;
+  --code-attribute: #d8bb8b;
+  --code-comment: #7d776f;
+}
+
 @theme inline {
+  --font-sans: var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-geist-mono), ui-monospace, monospace;
+  /* Code set beside UI text (the History panel's line diff): a step between `text-xs` and `text-sm`. */
+  --text-code: 0.8125rem;
+
   --color-background: var(--background);
   --color-foreground: var(--foreground);
-  --font-sans: var(--font-sans);
-  --font-mono: var(--font-geist-mono);
-  --color-sidebar-ring: var(--sidebar-ring);
-  --color-sidebar-border: var(--sidebar-border);
-  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
-  --color-sidebar-accent: var(--sidebar-accent);
-  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
-  --color-sidebar-primary: var(--sidebar-primary);
-  --color-sidebar-foreground: var(--sidebar-foreground);
-  --color-sidebar: var(--sidebar);
-  --color-chart-5: var(--chart-5);
-  --color-chart-4: var(--chart-4);
-  --color-chart-3: var(--chart-3);
-  --color-chart-2: var(--chart-2);
-  --color-chart-1: var(--chart-1);
-  --color-ring: var(--ring);
-  --color-input: var(--input);
-  --color-border: var(--border);
-  --color-destructive: var(--destructive);
-  --color-accent-foreground: var(--accent-foreground);
-  --color-accent: var(--accent);
-  --color-muted-foreground: var(--muted-foreground);
-  --color-muted: var(--muted);
-  --color-secondary-foreground: var(--secondary-foreground);
-  --color-secondary: var(--secondary);
-  --color-primary-foreground: var(--primary-foreground);
-  --color-primary: var(--primary);
-  --color-popover-foreground: var(--popover-foreground);
-  --color-popover: var(--popover);
-  --color-card-foreground: var(--card-foreground);
   --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-ring: var(--sidebar-ring);
+
+  --color-diff-added: var(--diff-added);
+  --color-diff-removed: var(--diff-removed);
+
   --radius-sm: calc(var(--radius) - 4px);
   --radius-md: calc(var(--radius) - 2px);
   --radius-lg: var(--radius);
@@ -47,117 +210,251 @@
   --radius-4xl: calc(var(--radius) + 16px);
 }
 
-:root {
-  --background: oklch(0.99 0 0);
-  --foreground: oklch(0.15 0.01 60);
-  --card: oklch(0.99 0 0);
-  --card-foreground: oklch(0.15 0.01 60);
-  --popover: oklch(0.99 0 0);
-  --popover-foreground: oklch(0.15 0.01 60);
-  --primary: oklch(0.25 0.01 60);
-  --primary-foreground: oklch(0.98 0 0);
-  --secondary: oklch(0.96 0.005 60);
-  --secondary-foreground: oklch(0.25 0.01 60);
-  --muted: oklch(0.96 0.005 60);
-  --muted-foreground: oklch(0.5 0.01 60);
-  --accent: oklch(0.96 0.005 60);
-  --accent-foreground: oklch(0.25 0.01 60);
-  --destructive: oklch(0.58 0.18 25);
-  --border: oklch(0.9 0.005 60);
-  --input: oklch(0.9 0.005 60);
-  --ring: oklch(0.65 0.01 60);
-  --chart-1: oklch(0.7 0.08 250);
-  --chart-2: oklch(0.6 0.12 250);
-  --chart-3: oklch(0.55 0.15 250);
-  --chart-4: oklch(0.5 0.15 250);
-  --chart-5: oklch(0.45 0.12 250);
-  --radius: 0.5rem;
-  --sidebar: oklch(0.98 0.005 60);
-  --sidebar-foreground: oklch(0.15 0.01 60);
-  --sidebar-primary: oklch(0.25 0.01 60);
-  --sidebar-primary-foreground: oklch(0.98 0 0);
-  --sidebar-accent: oklch(0.94 0.005 60);
-  --sidebar-accent-foreground: oklch(0.25 0.01 60);
-  --sidebar-border: oklch(0.9 0.005 60);
-  --sidebar-ring: oklch(0.65 0.01 60);
-}
-
-/* Notion-like dark theme: warm grays, soft contrast, minimal chrome */
-.dark {
-  /* Warm dark background - not pure black */
-  --background: oklch(0.13 0.01 60);
-  /* Soft white foreground - not pure white */
-  --foreground: oklch(0.92 0.005 60);
-  /* Slightly lighter card for subtle elevation */
-  --card: oklch(0.16 0.01 60);
-  --card-foreground: oklch(0.92 0.005 60);
-  /* Popover same as card */
-  --popover: oklch(0.18 0.01 60);
-  --popover-foreground: oklch(0.92 0.005 60);
-  /* Muted primary - soft off-white */
-  --primary: oklch(0.88 0.005 60);
-  --primary-foreground: oklch(0.16 0.01 60);
-  /* Secondary - subtle warm gray */
-  --secondary: oklch(0.22 0.01 60);
-  --secondary-foreground: oklch(0.88 0.005 60);
-  /* Muted elements */
-  --muted: oklch(0.22 0.01 60);
-  --muted-foreground: oklch(0.55 0.01 60);
-  /* Accent - subtle highlight */
-  --accent: oklch(0.24 0.01 60);
-  --accent-foreground: oklch(0.92 0.005 60);
-  /* Destructive - muted red */
-  --destructive: oklch(0.62 0.15 22);
-  /* Very subtle borders - key for Notion look */
-  --border: oklch(0.25 0.01 60);
-  --input: oklch(0.25 0.01 60);
-  --ring: oklch(0.45 0.01 60);
-  /* Charts */
-  --chart-1: oklch(0.7 0.08 250);
-  --chart-2: oklch(0.6 0.12 250);
-  --chart-3: oklch(0.55 0.15 250);
-  --chart-4: oklch(0.5 0.15 250);
-  --chart-5: oklch(0.45 0.12 250);
-  /* Sidebar - slightly darker than background */
-  --sidebar: oklch(0.12 0.01 60);
-  --sidebar-foreground: oklch(0.92 0.005 60);
-  --sidebar-primary: oklch(0.7 0.08 250);
-  --sidebar-primary-foreground: oklch(0.98 0 0);
-  --sidebar-accent: oklch(0.2 0.01 60);
-  --sidebar-accent-foreground: oklch(0.92 0.005 60);
-  --sidebar-border: oklch(0.22 0.01 60);
-  --sidebar-ring: oklch(0.45 0.01 60);
-}
+/* ---------------------------------------------------------------- Mobile-native baseline */
 
 @layer base {
   * {
     @apply border-border outline-ring/50;
   }
+
+  html {
+    color-scheme: dark;
+    background-color: var(--background);
+    /* No gray flash over tapped controls; each control has its own press state. */
+    -webkit-tap-highlight-color: transparent;
+    /* No font inflation in landscape. */
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+    /* The app owns its scrolling: no pull-to-refresh or page rubber-banding. */
+    overscroll-behavior: none;
+  }
+
   body {
     @apply bg-background text-foreground;
+    overscroll-behavior: none;
+    min-height: 100dvh;
+  }
+
+  /* iOS zooms into any field under 16px and never zooms back out. */
+  input,
+  textarea,
+  select {
+    font-size: 16px;
+  }
+
+  /* Taps on controls fire at once: no double-tap-to-zoom wait. */
+  a,
+  button,
+  [role="button"],
+  label,
+  summary,
+  input,
+  select,
+  textarea {
+    touch-action: manipulation;
+  }
+
+  /* A long press on a control doesn't select its label. Content stays selectable. */
+  button,
+  [role="button"] {
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
   }
 }
 
-/* Custom scrollbar for Notion-like feel */
-@layer base {
-  ::-webkit-scrollbar {
-    width: 8px;
-    height: 8px;
+/* ---------------------------------------------------------------- Rich text mode */
+
+/* The editing surface: a note body shown as it will look. 16px text, so iOS never zooms into it. */
+@layer components {
+  .rich-text {
+    @apply text-base leading-7 text-foreground outline-none;
+    caret-color: var(--foreground);
+    overflow-wrap: anywhere;
   }
-  ::-webkit-scrollbar-track {
-    background: transparent;
+
+  .rich-text ::selection {
+    @apply bg-ring/45;
   }
-  ::-webkit-scrollbar-thumb {
-    background: oklch(0.35 0.01 60);
-    border-radius: 4px;
+
+  .rich-text > * + * {
+    @apply mt-3;
   }
-  ::-webkit-scrollbar-thumb:hover {
-    background: oklch(0.45 0.01 60);
+
+  .rich-text :is(h1, h2, h3, h4, h5, h6) {
+    @apply font-semibold tracking-tight text-balance;
   }
-  .dark ::-webkit-scrollbar-thumb {
-    background: oklch(0.28 0.01 60);
+  .rich-text h1 {
+    @apply mt-8 text-3xl leading-tight;
   }
-  .dark ::-webkit-scrollbar-thumb:hover {
-    background: oklch(0.35 0.01 60);
+  .rich-text h2 {
+    @apply mt-7 text-2xl leading-snug;
+  }
+  .rich-text h3 {
+    @apply mt-6 text-xl leading-snug;
+  }
+  .rich-text h4 {
+    @apply mt-5 text-lg;
+  }
+  .rich-text h5 {
+    @apply mt-4 text-base;
+  }
+  .rich-text h6 {
+    @apply mt-4 text-sm tracking-wide text-muted-foreground uppercase;
+  }
+  .rich-text > :first-child {
+    @apply mt-0;
+  }
+
+  .rich-text a {
+    @apply text-foreground underline decoration-muted-foreground/60 underline-offset-2;
+  }
+
+  .rich-text :not(pre) > code {
+    @apply rounded-sm bg-muted px-1 py-0.5 font-mono text-[0.875em];
+  }
+
+  .rich-text :is(ul, ol) {
+    @apply pl-6;
+  }
+  .rich-text ul {
+    @apply list-disc;
+  }
+  .rich-text ol {
+    @apply list-decimal;
+  }
+  .rich-text li > * + * {
+    @apply mt-1;
+  }
+  .rich-text li + li {
+    @apply mt-1;
+  }
+  .rich-text li::marker {
+    @apply text-muted-foreground;
+  }
+
+  /* Task lists: a checkbox the member can tick, then the item's text. */
+  .rich-text ul[data-type="taskList"] {
+    @apply list-none pl-0.5;
+  }
+  .rich-text li[data-type="taskItem"] {
+    @apply flex items-start gap-2;
+  }
+  .rich-text li[data-type="taskItem"] > label {
+    @apply flex h-7 shrink-0 items-center select-none;
+  }
+  .rich-text li[data-type="taskItem"] > label input {
+    @apply size-4 cursor-pointer accent-primary pointer-coarse:size-5;
+  }
+  .rich-text li[data-type="taskItem"] > div {
+    @apply min-w-0 flex-1;
+  }
+  .rich-text li[data-type="taskItem"][data-checked="true"] > div {
+    @apply text-muted-foreground line-through decoration-muted-foreground/60;
+  }
+
+  .rich-text blockquote {
+    @apply border-l-2 border-input pl-4 text-foreground/90;
+  }
+
+  .rich-text hr {
+    @apply my-6 border-border;
+  }
+  .rich-text hr.ProseMirror-selectednode {
+    @apply border-ring;
+  }
+
+  .rich-text img {
+    @apply inline max-w-full rounded-md align-bottom;
+  }
+  .rich-text img.ProseMirror-selectednode {
+    @apply ring-2 ring-ring;
+  }
+
+  /* Code blocks, highlighted by lowlight's `hljs-*` classes. */
+  .rich-text pre {
+    @apply overflow-x-auto overscroll-x-contain rounded-lg border bg-card px-4 py-3 font-mono text-sm leading-6;
+    tab-size: 4;
+  }
+  .rich-text pre code {
+    @apply bg-transparent p-0 text-[inherit];
+  }
+  .rich-text :is(.hljs-keyword, .hljs-selector-tag, .hljs-built_in, .hljs-doctag, .hljs-name) {
+    color: var(--code-keyword);
+  }
+  .rich-text :is(.hljs-string, .hljs-regexp, .hljs-addition, .hljs-template-tag) {
+    color: var(--code-string);
+  }
+  .rich-text :is(.hljs-number, .hljs-literal, .hljs-symbol, .hljs-bullet) {
+    color: var(--code-number);
+  }
+  .rich-text :is(.hljs-title, .hljs-section, .hljs-function, .hljs-selector-id, .hljs-selector-class) {
+    color: var(--code-title);
+  }
+  .rich-text :is(.hljs-attr, .hljs-attribute, .hljs-property, .hljs-type, .hljs-params, .hljs-variable) {
+    color: var(--code-attribute);
+  }
+  .rich-text :is(.hljs-comment, .hljs-quote, .hljs-meta, .hljs-deletion) {
+    color: var(--code-comment);
+  }
+  .rich-text .hljs-comment {
+    @apply italic;
+  }
+
+  /* Markdown rich text mode can't express, shown and edited as its source. */
+  .rich-text pre[data-markdown-source] {
+    @apply relative border-dashed bg-transparent pt-7 whitespace-pre-wrap text-muted-foreground;
+  }
+  .rich-text pre[data-markdown-source]::before {
+    @apply absolute top-1.5 left-4 font-sans text-xs text-muted-foreground/80;
+    content: "Markdown";
+  }
+
+  /* Tables scroll sideways inside their wrapper rather than widening the page. */
+  .rich-text .tableWrapper {
+    @apply overflow-x-auto overscroll-x-contain;
+  }
+  .rich-text table {
+    @apply w-full border-collapse text-sm;
+  }
+  /*
+   * A share page's tables come without the editor's wrapper: the table itself
+   * scrolls sideways. `break-word` rather than the body's `anywhere`, so a
+   * column is never squeezed into breaking a number; long words still wrap
+   * once the table is as wide as it can be.
+   */
+  .rich-text > table {
+    @apply block max-w-full overflow-x-auto overscroll-x-contain;
+    overflow-wrap: break-word;
+  }
+  .rich-text :is(th, td) {
+    @apply relative min-w-24 border px-3 py-1.5 text-left align-top;
+  }
+  .rich-text th {
+    @apply bg-muted/50 font-semibold;
+  }
+  .rich-text :is(th, td) > * + * {
+    @apply mt-1;
+  }
+  .rich-text .selectedCell::after {
+    @apply pointer-events-none absolute inset-0 bg-ring/20;
+    content: "";
+  }
+
+  /* The prompt in an empty block, and the `/query` being typed. */
+  .rich-text .is-empty::before {
+    @apply pointer-events-none float-left h-0 text-muted-foreground;
+    content: attr(data-placeholder);
+  }
+  .rich-text .suggestion {
+    @apply rounded-sm bg-muted;
+  }
+
+  /* Task lists on a share page (`app/s`), as rendered on publish: the checkbox stands in for the bullet. */
+  .rich-text li:has(> input[type="checkbox"]) {
+    @apply -ml-6 list-none;
+  }
+  .rich-text li > input[type="checkbox"] {
+    @apply mr-2 size-4 align-[-2px] accent-primary;
   }
 }

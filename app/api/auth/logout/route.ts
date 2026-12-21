@@ -1,8 +1,6 @@
-import { NextResponse } from "next/server";
-import { clearTokenCookie } from "@/lib/github-auth";
+import type { NextRequest } from "next/server";
+import { authFromEnv } from "@/lib/auth";
 
-export async function POST() {
-  await clearTokenCookie();
-
-  return NextResponse.json({ success: true });
+export function POST(request: NextRequest) {
+  return authFromEnv().signOut(request);
 }

@@ -1,7 +1,6 @@
-import { NextResponse } from "next/server";
-import { getGitHubAuthUrl } from "@/lib/github-auth";
+import type { NextRequest } from "next/server";
+import { authFromEnv } from "@/lib/auth";
 
-export async function GET() {
-  const authUrl = getGitHubAuthUrl();
-  return NextResponse.redirect(authUrl);
+export function GET(request: NextRequest) {
+  return authFromEnv().signIn(request);
 }

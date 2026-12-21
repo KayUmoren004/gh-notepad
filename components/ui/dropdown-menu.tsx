@@ -23,13 +23,18 @@ function DropdownMenuContent({
   alignOffset = 0,
   side = "bottom",
   sideOffset = 4,
+  anchor,
+  instant = false,
   className,
   ...props
 }: MenuPrimitive.Popup.Props &
   Pick<
     MenuPrimitive.Positioner.Props,
-    "align" | "alignOffset" | "side" | "sideOffset"
-  >) {
+    "align" | "alignOffset" | "side" | "sideOffset" | "anchor"
+  > & {
+    /** Opened from the keyboard in a way Base UI can't see (a synthetic context menu): no animation. */
+    instant?: boolean
+  }) {
   return (
     <MenuPrimitive.Portal>
       <MenuPrimitive.Positioner
@@ -38,10 +43,18 @@ function DropdownMenuContent({
         alignOffset={alignOffset}
         side={side}
         sideOffset={sideOffset}
+        anchor={anchor}
       >
         <MenuPrimitive.Popup
           data-slot="dropdown-menu-content"
-          className={cn("data-open:animate-in data-closed:animate-out data-closed:fade-out-0 data-open:fade-in-0 data-closed:zoom-out-95 data-open:zoom-in-95 data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 ring-foreground/10 bg-popover text-popover-foreground min-w-32 rounded-lg p-1 shadow-md ring-1 duration-100 z-50 max-h-(--available-height) w-(--anchor-width) origin-(--transform-origin) overflow-x-hidden overflow-y-auto outline-none data-closed:overflow-hidden", className )}
+          className={cn(
+            // Scales and fades from its trigger with transitions, so a menu reopened mid-close carries on from where it was;
+            // reduced motion zeroes the scale (a fade alone). Opened or closed from the keyboard (Base UI's `data-instant`), at once.
+            "origin-(--transform-origin) transition-[opacity,scale] duration-(--duration-fast) ease-out data-starting-style:scale-(--enter-scale) data-starting-style:opacity-0 data-ending-style:scale-(--enter-scale) data-ending-style:opacity-0 data-instant:duration-0",
+            "ring-foreground/10 bg-popover text-popover-foreground min-w-32 rounded-lg p-1 shadow-md ring-1 z-50 max-h-(--available-height) w-(--anchor-width) overflow-x-hidden overflow-y-auto overscroll-contain outline-none data-closed:overflow-hidden",
+            instant && "duration-0",
+            className
+          )}
           {...props}
         />
       </MenuPrimitive.Positioner>
@@ -132,7 +145,7 @@ function DropdownMenuSubContent({
   return (
     <DropdownMenuContent
       data-slot="dropdown-menu-sub-content"
-      className={cn("data-open:animate-in data-closed:animate-out data-closed:fade-out-0 data-open:fade-in-0 data-closed:zoom-out-95 data-open:zoom-in-95 data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 ring-foreground/10 bg-popover text-popover-foreground min-w-[96px] rounded-md p-1 shadow-lg ring-1 duration-100 w-auto", className)}
+      className={cn("min-w-[96px] rounded-md shadow-lg w-auto", className)}
       align={align}
       alignOffset={alignOffset}
       side={side}
