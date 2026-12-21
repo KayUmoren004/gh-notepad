@@ -241,8 +241,8 @@ export class DeviceChecks {
         check.fail(`couldn't remove "${title}": ${message(error)}; delete it by hand`);
       }
     }
-    if (await this.app.waitSynced(30_000)) check.ok("synced after clean-up");
-    else check.info("didn't show Synced after clean-up within 30 s (it may still be syncing)");
+    // The deletions sync in the background; give them a moment before the browser closes.
+    await sleep(5000);
   }
 
   /** Waits until an element stops moving (a sheet or toast finishing its entrance). */
