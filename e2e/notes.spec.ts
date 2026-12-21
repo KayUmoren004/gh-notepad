@@ -1,8 +1,20 @@
-import { notebookMembers } from "./support/env";
+import { fakeGitHubUrl, notebookMembers } from "./support/env";
+import type { FakeGitHubControl } from "../test/fake-github/client";
 import { expect, test } from "./support/fixtures";
 
 /** This spec's own member for the running Playwright project: see `notebookMembers`. */
 const member = () => notebookMembers.notes[test.info().project.name as "desktop" | "phone"];
+
+/** The messages of the commits that touched `path` in `login`'s personal notebook, newest first, read from the fake GitHub's commits API. */
+async function commitMessages(fakeGitHub: FakeGitHubControl, login: string, path: string): Promise<string[]> {
+  const token = (await fakeGitHub.accessTokensFor(login)).at(-1);
+  const url = new URL(`/repos/${login}/my-notes/commits`, fakeGitHubUrl);
+  url.searchParams.set("path", path);
+  const response = await fetch(url, { headers: { authorization: `Bearer ${token}` } });
+  expect(response.ok).toBe(true);
+  const commits = (await response.json()) as { commit: { message: string } }[];
+  return commits.map(({ commit }) => commit.message);
+}
 
 // Every test here writes to the same member's personal notebook on the shared
 // fake GitHub, so each one names its notes uniquely.
@@ -16,6 +28,8 @@ test("a note is saved on the device, synced, still there after a reload, and on 
   const title = `Groceries ${testInfo.project.name} ${Date.now()}`;
   await signInAs(member());
   await expect(page).toHaveURL("/notes");
+  // The sync the app starts with is over, so none is under way while the title is typed (see the commit check below).
+  await page.waitForLoadState("networkidle");
 
   await page.getByRole("button", { name: "New note" }).click();
   const titleField = page.getByRole("textbox", { name: "Title" });
@@ -34,6 +48,8 @@ test("a note is saved on the device, synced, still there after a reload, and on 
   // Synced means the notebook on GitHub has it: a Markdown file named after the title.
   const files = await fakeGitHub.files(member(), "my-notes");
   expect(files[`${title}.md`]).toMatch(/^---\nid: [0-9a-f-]{36}\n[\s\S]*\n---\n- Milk\n- Bread\n$/);
+  // In one commit under its title: a new note waits for its title, so it is never pushed as "Untitled" and renamed.
+  expect(await commitMessages(fakeGitHub, member(), `${title}.md`)).toEqual([`Add "${title}"`]);
 
   // The note's URL survives the reload, so it is still the open note.
   await page.reload();
