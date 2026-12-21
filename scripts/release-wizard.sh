@@ -386,7 +386,8 @@ stage "Blob store token"
 say "Share links publish private blobs and change share records with conditional writes."
 say "The next stage checks your store does both, so it needs the store's token here."
 open_url "$VERCEL_PROJECT_URL"
-step "Storage → open the Blob store v1 uses."
+step "Storage → open the private Blob store for share links."
+note "v1's store is public, so it fails the next stage: scripts/fresh-start-wizard.sh makes a private one."
 step "Copy its read-write token (BLOB_READ_WRITE_TOKEN in the store's .env snippet)."
 note "If you'd rather not enable sharing yet, press Enter on an empty line to skip."
 ask_secret BLOB_READ_WRITE_TOKEN "Blob read-write token (hidden):"
@@ -409,7 +410,7 @@ else
     TO_SEND+=("BLOB_READ_WRITE_TOKEN:secret")
   else
     warn "A check failed: don't turn sharing on with this store."
-    note "If the failure is private blobs, create a Blob store that accepts them and re-run."
+    note "If the failure is private blobs, run scripts/fresh-start-wizard.sh for a private store."
   fi
 fi
 if (( ! BLOB_CHECK_PASSED )) && vercel_has BLOB_READ_WRITE_TOKEN; then
@@ -477,7 +478,7 @@ pause
 
 # ── 14 ────────────────────────────────────────────────────────────────────
 stage "Before you deploy"
-step "Keep v1's Blob images: migrated notes still link to them."
+step "Keep v1's Blob images if anyone used v1: migrated notes still link to them."
 step "Before deleting a notebook on GitHub, stop sharing its notes in the app."
 step "NEXT_PUBLIC_* values are baked in at build: they take effect on the next deployment."
 note "Merging the pull request deploys Production. To rebuild the pull request's preview,"
