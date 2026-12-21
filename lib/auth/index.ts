@@ -15,7 +15,8 @@ import type { Member } from "./session";
  *   `SESSION_SECRET` doesn't lose it. Signing in sets both; signing out deletes both.
  * - The access gate (ADR 0004, ADR 0005) lets in the owner, the logins in
  *   `ALLOWED_GITHUB_USERS`, and anyone with a pending invitation to one of the
- *   owner's notebooks (told apart by the app's description) or an accepted
+ *   owner's notebooks (told apart by the app's description, which listing
+ *   the owner's notebooks puts back on any that lack it) or an accepted
  *   one. It reads invitations and never accepts them. It runs at sign-in and
  *   again inside `activeSession`: the allow list on every request, invitations
  *   at most once an hour per member, or five minutes after GitHub couldn't

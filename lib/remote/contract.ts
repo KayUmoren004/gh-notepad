@@ -186,7 +186,8 @@ export interface NotebookInvitation {
   /**
    * Whether the repository carries the description the app gives every shared
    * notebook it creates: the only sign of a notebook GitHub shows an invitee
-   * before they accept. The topic decides once they have (`listNotebooks`).
+   * before they accept; the owner's app puts it back on any of their shared
+   * notebooks that lack it. The topic decides once they have (`listNotebooks`).
    */
   markedAsNotebook: boolean;
 }
