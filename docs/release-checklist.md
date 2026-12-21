@@ -43,7 +43,7 @@ Keep the existing OAuth App (github.com → Settings → Developer settings → 
 
 ## 4. Smoke test with a real account
 
-Use your own account on a desktop browser, plus a phone and a second GitHub account where noted.
+Use your own account on a desktop browser, plus a phone and a second GitHub account where noted. `scripts/smoke-test-wizard.sh` walks through this section one check at a time and writes the results to `manual-results/smoke-<time>.md` (copied to the clipboard at the end).
 
 - [ ] **Sign in**: the landing page loads signed out; "Sign in with GitHub" shows the consent screen and lands on `/notes`. `my-notes` exists on GitHub and is private.
 - [ ] **Access gate** (second account not on the allow list): it lands on the invite-only screen.
@@ -63,7 +63,7 @@ Use your own account on a desktop browser, plus a phone and a second GitHub acco
 
 ## 5. Checks on real phones
 
-Emulation can't show these. Check on an iPhone (Safari, and the installed app) and an Android phone (Chrome).
+Emulation can't show these. Check on an iPhone (Safari, and the installed app) and an Android phone (Chrome). For a first pass on a Mac, `scripts/device-test-wizard.sh` runs them on an iPhone and iPad in Xcode's Simulator and an Android emulator, taking screenshots into `manual-results/devices-<time>/`; a simulator doesn't replace the real phones (touch feel, older-phone speed).
 
 - [ ] **No zoom on focus** in the palette search, note title, tag field, rich-text body, source mode, link field, dialog inputs and the tree's rename field, including landscape on a large iPhone and on an iPad.
 - [ ] **No gray tap flash** on tree rows, toolbar buttons, Recent rows and chips; **no stuck hover** after tapping tree rows, "…" buttons, toolbar buttons and History rows.
