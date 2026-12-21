@@ -1,6 +1,6 @@
 import type { FolderMove, FolderRecord, SyncRecord } from "@/lib/device-store";
 import { formatNumber } from "@/lib/format";
-import { folderOfPath, titleOfPath } from "@/lib/notebook-format";
+import { folderOfPath, isUntitled, readNote, titleOfPath } from "@/lib/notebook-format";
 import type { FileChange } from "@/lib/remote";
 import { type ChangeUnit, type PushedNote } from "./batches";
 import { folderUnits, moveMessage } from "./folders";
@@ -38,6 +38,19 @@ export function planPush(
     units,
     pushed: units.flatMap((unit) => unit.notes),
   };
+}
+
+/**
+ * Whether a note waits on this device rather than being pushed: one made here
+ * and never pushed that is still untitled and empty (no body, tags or share
+ * link). It is pushed once it gets a title or content, so a new note lands in
+ * one commit under the name it was given, and one left untitled and empty
+ * never reaches the notebook.
+ */
+export function waitsForTitle(record: SyncRecord): boolean {
+  if (record.base !== null || !isUntitled(titleOfPath(record.path))) return false;
+  const { body, tags, share } = readNote(record.text);
+  return body.trim() === "" && tags.length === 0 && !share;
 }
 
 /** The changes a note needs in one commit: its file, and the removal of its old path when it was renamed. */

@@ -7,12 +7,17 @@ const notebook = "my-notes";
 
 const titles = (device: Device) => [...device.store.getState().notes.values()].map((note) => note.title).sort();
 
-/** Two devices press New note at the same moment: each gets "Untitled", and the laptop's reaches the notebook first. */
+/**
+ * Two devices press New note at the same moment: each gets "Untitled", and the
+ * laptop's reaches the notebook first (given text, as an untitled empty note
+ * waits on the device for a title).
+ */
 async function untitledOnBoth(world: World): Promise<{ laptop: Device; phone: Device; onLaptop: string; onPhone: string }> {
   const laptop = await world.signIn(member);
   const phone = await world.signIn(member);
   const onLaptop = laptop.store.createNote();
   const onPhone = phone.store.createNote();
+  laptop.store.editBody(onLaptop, "Written before a title\n");
   expect(laptop.store.note(onLaptop)).toMatchObject({ title: "Untitled" });
   expect(phone.store.note(onPhone)).toMatchObject({ title: "Untitled" });
   await laptop.sync();

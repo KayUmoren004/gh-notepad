@@ -12,6 +12,12 @@
  *   and old file, a converted v1 note and the v1 file it replaces), numbered
  *   `(1 of 3)`, with progress in the status; a failure part-way leaves what
  *   landed, and the next sync carries on from there.
+ * - A note made on this device waits for a title: until it has been pushed
+ *   once, one still untitled ("Untitled", "Untitled 2") and empty (no body,
+ *   tags or share link) is left out of pushes, so it lands in one commit under
+ *   the title it was given (`Add "Groceries"`). Text or tags without a title
+ *   push it under its untitled name; one left untitled and empty stays on this
+ *   device only.
  * - Typing during a sync is never overwritten: a push only marks a note synced
  *   if its text is still the text that was pushed.
  * - A note changed on both sides is merged three ways, line by line; where
