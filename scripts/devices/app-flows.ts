@@ -5,7 +5,7 @@
  * and names (the same ones the e2e specs use).
  */
 import type { Spec } from "./probes";
-import { probe, sleep, tapOn, waitFor, waitForGone, waitForSpec, type Transport } from "./transport";
+import { ensureFocus, probe, sleep, tapOn, waitFor, waitForGone, waitForSpec, type Transport } from "./transport";
 
 export const sidebar: Spec = { role: "complementary", name: "Sidebar" };
 export const titleField: Spec = { role: "textbox", name: "Title" };
@@ -55,6 +55,7 @@ export class App {
   async openPalette() {
     await tapOn(this.t, { role: "button", name: "Search", within: sidebar });
     if (!(await waitForSpec(this.t, paletteField))) throw new Error("The palette didn't open");
+    return ensureFocus(this.t, paletteField);
   }
 
   /** Closes whatever dialog or menu is open, with Escape, or a tap on the backdrop should Escape not reach it. */
@@ -80,7 +81,7 @@ export class App {
   async openNote(title: string) {
     await this.home();
     await this.openPalette();
-    await this.t.type(title);
+    await this.t.type(title, paletteField);
     const option: Spec = { role: "option", name: title, exact: false };
     if (!(await waitForSpec(this.t, option))) throw new Error(`The palette didn't find "${title}"`);
     await tapOn(this.t, option);
@@ -95,8 +96,10 @@ export class App {
     await this.home();
     await tapOn(this.t, { role: "button", name: "New note", within: sidebar });
     const focused = await waitFor(() => probe(this.t, "focused"), (value) => !!value?.element?.includes("Untitled") || !!value?.element?.includes("Title"), 10_000);
-    if (!focused?.element) throw new Error("The new note's title didn't take focus");
-    await this.t.type(`${title}\n`);
+    // iOS may open the note but refuse focus to a simulated tap: focus the title through the automation.
+    if (!focused?.element && !(await waitForSpec(this.t, titleField, 2000))) throw new Error("The new note didn't open (no title field)");
+    if (!focused?.element && !(await ensureFocus(this.t, titleField, 0))) throw new Error("The new note's title didn't take focus (not even through an element click)");
+    await this.t.type(`${title}\n`, titleField);
     const inBody = await waitFor(() => probe(this.t, "focused"), (value) => !!value?.element?.includes("Note text"), 5000);
     if (!inBody?.element?.includes("Note text")) throw new Error("Enter didn't move to the note's body");
     if (body) await this.t.type(body);
@@ -110,9 +113,11 @@ export class App {
   }
 
   async addTag(tag: string) {
-    await tapOn(this.t, { role: "combobox", name: "Add tag" });
+    const field: Spec = { role: "combobox", name: "Add tag" };
+    await tapOn(this.t, field);
     await sleep(300);
-    await this.t.type(`${tag}\n`);
+    await ensureFocus(this.t, field);
+    await this.t.type(`${tag}\n`, field);
     // No wait after the chip shows: the app keeps an edit across a reload straight after it, and the checks rely on that.
     if (!(await waitForSpec(this.t, { role: "button", name: `Remove tag ${tag}` }))) throw new Error(`Tag ${tag} wasn't added`);
     await this.t.execute("document.activeElement && document.activeElement.blur && document.activeElement.blur(); return true;");

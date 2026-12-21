@@ -27,7 +27,7 @@ import {
 } from "./app-flows";
 import type { Spec, TapRecord } from "./probes";
 import { Check, type CheckResult } from "./results";
-import { probe, sleep, tapOn, waitFor, waitForGone, waitForSpec, type Transport } from "./transport";
+import { ensureFocus, probe, sleep, tapOn, waitFor, waitForGone, waitForSpec, type Transport } from "./transport";
 
 /** The thresholds, in one place. */
 export const thresholds = {
@@ -94,6 +94,8 @@ const hex = (color: string) => {
 const transparent = (value: string) => value === "transparent" || /^rgba\(\s*0,\s*0,\s*0,\s*0\s*\)$/.test(value);
 const px = (value: string | null | undefined) => (value ? parseFloat(value) : NaN);
 const scaleOf = (value: string | undefined) => (!value || value === "none" ? 1 : parseFloat(value.split(" ")[0]));
+/** Why a check that needs a held press or a swipe hands it to a person (the transport's `gestures` is false). */
+const noGestures = "only clicks reach the page on this device (see the input calibration in the header), so a finger can't be held or dragged";
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error)).split("\n")[0].slice(0, 300);
 
 function translateX(value: string) {
@@ -141,6 +143,11 @@ export class DeviceChecks {
     this.app = new App(t, run.appUrl);
     const prefix = `Devices ${run.id} ${device.slug}`;
     this.data = { noteTitle: `${prefix} note`, longTitle: `${prefix} long`, tag: `devices-${run.id}`, shareLink: null, created: [] };
+  }
+
+  /** Whether held presses and swipes reach the page (see calibrate.ts). */
+  private get gestures() {
+    return this.t.gestures !== false;
   }
 
   /** What this device will create and remove, for the confirmation. */
@@ -289,6 +296,9 @@ export class DeviceChecks {
     }
     await tapOn(this.t, spec);
     await sleep(700);
+    const how = await ensureFocus(this.t, spec, 0);
+    if (how !== "tap") await sleep(700);
+    if (how !== "tap") check.info(`${label}: the tap didn't focus it; ${how ? `focused by ${how}, so the zoom reading below follows that, not a finger` : "nothing focused it"}`);
     const focused = await probe(this.t, "focused");
     const style = await probe(this.t, "styles", spec, ["font-size"]);
     const fontSize = px(style?.["font-size"] ?? focused.fontSize);
@@ -411,6 +421,10 @@ export class DeviceChecks {
     await this.app.openNote(this.data.noteTitle);
     const transition = await probe(this.t, "styles", richTextToggle, ["transition-property", "transition-duration", "-webkit-touch-callout"]);
     check.info(`pressable "Rich text" button: transition ${transition?.["transition-property"]} over ${transition?.["transition-duration"]}`);
+    if (!this.gestures) {
+      check.manual(`${noGestures}: in a note, press and hold "Rich text": it shrinks a little (scale ${thresholds.pressScale}) while held and comes back on release.`);
+      return;
+    }
     const record = await this.pressed(richTextToggle);
     const held = pressedState(record);
     check.expect(
@@ -428,6 +442,7 @@ export class DeviceChecks {
     for (const [label, spec] of [["toolbar button (Rich text)", richTextToggle]] as [string, Spec][]) {
       const action = await probe(this.t, "styles", spec, ["touch-action"]);
       check.expect(action?.["touch-action"] === "manipulation", `${label}: touch-action ${action?.["touch-action"]}`);
+      if (!this.gestures) continue;
       await probe(this.t, "armTap", spec, [], [], 0);
       await tapOn(this.t, spec, { holdMs: 40 });
       await sleep(500);
@@ -447,9 +462,12 @@ export class DeviceChecks {
     await tapOn(this.t, spec, { holdMs: 40 });
     await sleep(800);
     const delay = tapDelay(await probe(this.t, "tapRecord"));
-    check.expect(delay.ms !== null && delay.ms < thresholds.maxTapDelayMs, `tree row: ${delay.from} → click ${delay.ms ?? "?"} ms (< ${thresholds.maxTapDelayMs})`);
+    if (this.gestures)
+      check.expect(delay.ms !== null && delay.ms < thresholds.maxTapDelayMs, `tree row: ${delay.from} → click ${delay.ms ?? "?"} ms (< ${thresholds.maxTapDelayMs})`);
     const path = await this.app.path();
     check.expect(path.startsWith("/notes/"), `the tap opened the note (${path})`);
+    if (!this.gestures)
+      check.manual(`${noGestures}, and a click alone has no touchend to time it from: tap a toolbar button and a tree row: each responds at once, with no 300 ms wait.`);
   }
 
   // ------------------------------------------------------------------ 5.05
@@ -471,9 +489,11 @@ export class DeviceChecks {
     await this.app.openNote(this.data.noteTitle);
     judgeStyles("button (Rich text)", await probe(this.t, "styles", richTextToggle, properties), true);
     judgeStyles("button (More)", await probe(this.t, "styles", moreButton, properties), true);
-    const record = await this.pressed(richTextToggle, 900);
-    check.expect((record?.selection ?? "") === "", `held 900 ms on "Rich text": selected text ${JSON.stringify(record?.selection ?? "")}`);
-    check.info(`context menu event during the long press: ${record?.contextMenu ?? "?"}`);
+    if (this.gestures) {
+      const record = await this.pressed(richTextToggle, 900);
+      check.expect((record?.selection ?? "") === "", `held 900 ms on "Rich text": selected text ${JSON.stringify(record?.selection ?? "")}`);
+      check.info(`context menu event during the long press: ${record?.contextMenu ?? "?"}`);
+    } else check.manual(`${noGestures}: long-press "Rich text" in a note and a row in the notes list: no text gets selected and no callout menu opens.`);
 
     await this.app.home();
     judgeStyles("Recent row", await probe(this.t, "styles", recentRow, properties), true);
@@ -505,6 +525,12 @@ export class DeviceChecks {
     await this.app.home();
     const insets = await probe(this.t, "insets");
     check.info(`env(safe-area-inset-*)${suffix}: top ${insets.top}, right ${insets.right}, bottom ${insets.bottom}, left ${insets.left} px`);
+    if (!landscape) {
+      const meta = await this.t.execute('var m = document.querySelector(\'meta[name="viewport"]\'); return m ? m.getAttribute("content") : null;').catch(() => null);
+      check.info(
+        `insets read as the app's CSS reads them (padding: env(safe-area-inset-*, 0px), app/globals.css), under viewport "${String(meta)}"; in a Safari tab the browser's own bars cover the notch and home indicator, so 0 there is expected`,
+      );
+    }
     await this.clear(check, `sidebar${suffix}`, sidebar, ["top", "bottom", "sides"]);
     await this.shot(check, `home${landscape ? "-landscape" : ""}`);
     await this.app.openPalette();
@@ -539,6 +565,7 @@ export class DeviceChecks {
     } else check.fail("Move to sheet didn't open");
 
     await tapOn(this.t, bodyField);
+    await ensureFocus(this.t, bodyField);
     if (await waitForSpec(this.t, formatBar, 4000)) {
       await sleep(800);
       await this.clear(check, "format bar", formatBar, ["bottom", "sides"]);
@@ -595,6 +622,8 @@ export class DeviceChecks {
   private async formatBarCheck(check: Check) {
     await this.app.openNote(this.data.longTitle);
     await tapOn(this.t, bodyField);
+    const how = await ensureFocus(this.t, bodyField, 300);
+    if (how !== "tap") check.info(`the tap didn't focus the body; ${how ? `focused by ${how}` : "nothing focused it"}`);
     // During the keyboard's show animation: how far the bar strays from the viewport's bottom.
     let worstGap = 0;
     const started = Date.now();
@@ -620,12 +649,14 @@ export class DeviceChecks {
     check.info(`largest gap while the keyboard came up (sampled for 0.9 s): ${Math.round(worstGap)} px`);
     await this.shot(check, keyboard ? "keyboard" : "no-keyboard");
 
-    const state = await this.app.state();
-    const middle = { x: state.viewport.innerWidth / 2, y: state.viewport.vvHeight * 0.6 };
-    await this.t.swipe([middle, { x: middle.x, y: middle.y - 250 }], 350);
-    await sleep(500);
-    const scrolled = await probe(this.t, "formatBar");
-    check.expect(scrolled.shown && gap(scrolled) <= thresholds.maxBarGapPx, `after scrolling the note: bar ${scrolled.shown ? `bottom ${scrolled.barBottom}, viewport bottom ${scrolled.vvBottom}` : "gone"}`);
+    if (this.gestures) {
+      const state = await this.app.state();
+      const middle = { x: state.viewport.innerWidth / 2, y: state.viewport.vvHeight * 0.6 };
+      await this.t.swipe([middle, { x: middle.x, y: middle.y - 250 }], 350);
+      await sleep(500);
+      const scrolled = await probe(this.t, "formatBar");
+      check.expect(scrolled.shown && gap(scrolled) <= thresholds.maxBarGapPx, `after scrolling the note: bar ${scrolled.shown ? `bottom ${scrolled.barBottom}, viewport bottom ${scrolled.vvBottom}` : "gone"}`);
+    } else check.manual(`${noGestures}: with the keyboard up in a long note, scroll the note with a finger: the formatting bar stays on the keyboard.`);
 
     await probe(this.t, "caretToEnd", bodyField);
     await this.t.type(" end");
@@ -646,6 +677,10 @@ export class DeviceChecks {
   private async edgeSwipe(check: Check) {
     if (this.device.form === "tablet") {
       check.skip("on a tablet the note sits beside the sidebar: there is no swipe back");
+      return;
+    }
+    if (!this.gestures) {
+      check.manual(`${noGestures}: in a note, flick from the left edge: it goes back to the notes once (no double back); drag slowly to a quarter of the width and let go: it snaps back.`);
       return;
     }
     await this.app.openNote(this.data.noteTitle);
@@ -679,10 +714,26 @@ export class DeviceChecks {
   // ------------------------------------------------------------------ 5.10
 
   private async rubberBanding(check: Check) {
+    try {
+      await this.rubberBandingSteps(check);
+    } finally {
+      // The programmatic scroll below, or a flick, must not leave the page scrolled for the next check.
+      await this.t.execute("scrollTo(0, 0); return scrollY;").catch(() => undefined);
+    }
+  }
+
+  private async rubberBandingSteps(check: Check) {
     await this.app.home();
     const home = await probe(this.t, "overscroll");
+    await this.t.execute("scrollTo(0, 0); return scrollY;");
     check.expect(home.html.y === "none" && home.body.y === "none", `html overscroll-behavior-y ${home.html.y}, body ${home.body.y} (none: no pull to refresh, the page never moves)`);
-    check.expect(home.pageMovedTo === 0, `the document doesn't scroll: scrollTo(0, 200) left it at ${home.pageMovedTo} (height ${home.documentScrollHeight} of ${home.innerHeight})`);
+    const scrollText = `scrollTo(0, 200) left it at ${home.pageMovedTo} (height ${home.documentScrollHeight} of ${home.innerHeight})`;
+    const engine = await probe(this.t, "engine");
+    if (home.pageMovedTo !== 0 && engine === "webkit" && home.documentScrollHeight <= home.innerHeight + 1)
+      // WebKit lets a script scroll the layout viewport even when the document is no taller than it
+      // (the room it keeps for the visual viewport and Safari's own bars); a finger can't (judged below).
+      check.info(`a script can move the document on WebKit: ${scrollText}, although it is no taller than the viewport; not a failure: judged by whether a finger moves it`);
+    else check.expect(home.pageMovedTo === 0, `the document doesn't scroll: ${scrollText}`);
     const judge = (where: string, scrollers: typeof home.scrollers) => {
       for (const scroller of scrollers) {
         const axis = scroller.scrolls.includes("y") ? scroller.y : scroller.x;
@@ -691,24 +742,32 @@ export class DeviceChecks {
     };
     judge("home", home.scrollers);
 
-    await probe(this.t, "mark", "before");
-    const nav = await probe(this.t, "locate", notesNav);
-    const x = nav.found ? nav.cx : 100;
-    const top = nav.found ? nav.y + 10 : 150;
-    await probe(this.t, "scrollBy", notesNav, -100_000);
-    for (let pull = 0; pull < 2; pull++) {
-      await this.t.swipe([{ x, y: top }, { x, y: top + 150 }, { x, y: top + 400 }], 300);
-      await sleep(400);
+    if (this.gestures) {
+      await probe(this.t, "mark", "before");
+      const nav = await probe(this.t, "locate", notesNav);
+      const x = nav.found ? nav.cx : 100;
+      const top = nav.found ? nav.y + 10 : 150;
+      await probe(this.t, "scrollBy", notesNav, -100_000);
+      for (let pull = 0; pull < 2; pull++) {
+        await this.t.swipe([{ x, y: top }, { x, y: top + 150 }, { x, y: top + 400 }], 300);
+        await sleep(400);
+      }
+      await sleep(1500);
+      const marker = await probe(this.t, "marker").catch(() => null);
+      const state = await this.app.state();
+      check.expect(marker === "before", `pulling down on the tree twice didn't reload the page (marker ${marker === "before" ? "kept" : "lost"})`);
+      check.expect(state.viewport.scrollY === 0, `the page stayed put: scrollY ${state.viewport.scrollY}`);
     }
-    await sleep(1500);
-    const marker = await probe(this.t, "marker").catch(() => null);
-    const state = await this.app.state();
-    check.expect(marker === "before", `pulling down on the tree twice didn't reload the page (marker ${marker === "before" ? "kept" : "lost"})`);
-    check.expect(state.viewport.scrollY === 0, `the page stayed put: scrollY ${state.viewport.scrollY}`);
 
     await this.app.openNote(this.data.longTitle);
     const note = await probe(this.t, "overscroll");
+    await this.t.execute("scrollTo(0, 0); return scrollY;");
     judge("long note", note.scrollers);
+    if (!this.gestures) {
+      check.manual(`${noGestures}: pull down on the notes list twice, and flick a long note up past its end a few times: the page itself never moves or reloads; only the list and the note bounce.`);
+      return;
+    }
+    const state = await this.app.state();
     const middle = { x: state.viewport.innerWidth / 2, y: state.viewport.innerHeight * 0.7 };
     for (let flick = 0; flick < 4; flick++) await this.t.swipe([middle, { x: middle.x, y: middle.y - 400 }], 150);
     await sleep(800);
@@ -732,6 +791,7 @@ export class DeviceChecks {
     const note = await probe(this.t, "shell");
     check.expect(note.height !== null && Math.abs(note.height - note.innerHeight) <= 1 && note.scrollY === 0, `note open: shell height ${note.height} of ${note.innerHeight}, page scrollY ${note.scrollY}`);
     await tapOn(this.t, titleField);
+    await ensureFocus(this.t, titleField, 300);
     await sleep(900);
     const typing = await probe(this.t, "shell");
     const focused = await probe(this.t, "focused");
@@ -824,11 +884,13 @@ export class DeviceChecks {
       } else await this.app.openNote(this.data.noteTitle);
       await this.app.openNote(this.data.noteTitle);
 
-      const held = pressedState(await this.pressed(richTextToggle));
-      check.expect(
-        held.scale === 1 && held.opacity <= thresholds.maxReducedPressOpacity,
-        `pressed control: smallest scale ${held.scale}, lowest opacity ${held.opacity} (a fade, no scale; ${held.text})`,
-      );
+      if (this.gestures) {
+        const held = pressedState(await this.pressed(richTextToggle));
+        check.expect(
+          held.scale === 1 && held.opacity <= thresholds.maxReducedPressOpacity,
+          `pressed control: smallest scale ${held.scale}, lowest opacity ${held.opacity} (a fade, no scale; ${held.text})`,
+        );
+      } else check.manual(`${noGestures}: with Reduce Motion on, press and hold "Rich text": it fades a little instead of shrinking; flick a note back from the left edge: it fades where you let go.`);
 
       await tapOn(this.t, moreButton);
       if (await waitForSpec(this.t, { role: "menu" }, 3000)) {
@@ -856,6 +918,7 @@ export class DeviceChecks {
           await this.app.dismiss(sheet);
         }
         // A swiped note fades where it was let go.
+        if (!this.gestures) return;
         const state2 = await this.app.state();
         const y = Math.round(state2.viewport.innerHeight * 0.55);
         await probe(this.t, "watchNoteScreen");
