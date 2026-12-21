@@ -185,6 +185,24 @@ export function typingLabel(t: Transport, kind: FieldKind | "keys") {
   return t.typing?.[kind] ?? "keyboard";
 }
 
+const occurrences = (haystack: string, needle: string) => (needle ? haystack.split(needle).length - 1 : 0);
+
+/**
+ * Types `text` (no newlines) into `field` and checks it landed: the field's value
+ * (an editor's text) holds it once more than before. Throws, naming the typing
+ * method, if it didn't.
+ */
+export async function typeChecked(t: Transport, text: string, field: Spec, label = describeSpec(field)) {
+  const want = text.replace(/\s+/g, " ").trim();
+  const before = (await probe(t, "value", field)) ?? "";
+  await t.type(text, field);
+  const landed = (value: string | null) => value !== null && occurrences(value, want) > occurrences(before, want);
+  const after = await waitFor(() => probe(t, "value", field), landed, 3000, 150);
+  if (landed(after)) return;
+  const kind = await probe(t, "fieldKind", field).catch(() => "input" as const);
+  throw new Error(`Typing ${JSON.stringify(text)} into ${label} didn't land (it reads ${JSON.stringify(after)}; typed by ${typingLabel(t, kind)})`);
+}
+
 export async function waitForSpec(transport: Transport, spec: Spec, timeoutMs = 10_000) {
   const box = await waitFor(() => probe(transport, "locate", spec), (value) => !!value?.found, timeoutMs);
   return box?.found ? box : null;

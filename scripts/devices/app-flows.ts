@@ -5,7 +5,7 @@
  * and names (the same ones the e2e specs use).
  */
 import type { Spec } from "./probes";
-import { ensureFocus, probe, sleep, tapOn, waitFor, waitForGone, waitForSpec, type Transport } from "./transport";
+import { ensureFocus, probe, sleep, tapOn, typeChecked, waitFor, waitForGone, waitForSpec, type Transport } from "./transport";
 
 export const sidebar: Spec = { role: "complementary", name: "Sidebar" };
 export const titleField: Spec = { role: "textbox", name: "Title" };
@@ -81,7 +81,7 @@ export class App {
   async openNote(title: string) {
     await this.home();
     await this.openPalette();
-    await this.t.type(title, paletteField);
+    await typeChecked(this.t, title, paletteField, "the palette's search");
     const option: Spec = { role: "option", name: title, exact: false };
     if (!(await waitForSpec(this.t, option))) throw new Error(`The palette didn't find "${title}"`);
     await tapOn(this.t, option);
@@ -99,10 +99,11 @@ export class App {
     // iOS may open the note but refuse focus to a simulated tap: focus the title through the automation.
     if (!focused?.element && !(await waitForSpec(this.t, titleField, 2000))) throw new Error("The new note didn't open (no title field)");
     if (!focused?.element && !(await ensureFocus(this.t, titleField, 0))) throw new Error("The new note's title didn't take focus (not even through an element click)");
-    await this.t.type(`${title}\n`, titleField);
+    await typeChecked(this.t, title, titleField, "the new note's title");
+    await this.t.press("Enter");
     const inBody = await waitFor(() => probe(this.t, "focused"), (value) => !!value?.element?.includes("Note text"), 5000);
     if (!inBody?.element?.includes("Note text")) throw new Error("Enter didn't move to the note's body");
-    if (body) await this.t.type(body);
+    if (body) await typeChecked(this.t, body, bodyField, "the new note's body");
     const titled = await waitFor(() => probe(this.t, "value", titleField), (value) => value === title, 5000);
     if (titled !== title) throw new Error(`The title reads ${JSON.stringify(titled)}`);
     await sleep(1500);
@@ -117,7 +118,8 @@ export class App {
     await tapOn(this.t, field);
     await sleep(300);
     await ensureFocus(this.t, field);
-    await this.t.type(`${tag}\n`, field);
+    await typeChecked(this.t, tag, field, "Add tag");
+    await this.t.press("Enter");
     // No wait after the chip shows: the app keeps an edit across a reload straight after it, and the checks rely on that.
     if (!(await waitForSpec(this.t, { role: "button", name: `Remove tag ${tag}` }))) throw new Error(`Tag ${tag} wasn't added`);
     await this.t.execute("document.activeElement && document.activeElement.blur && document.activeElement.blur(); return true;");

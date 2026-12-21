@@ -27,7 +27,7 @@ import {
 } from "./app-flows";
 import type { Spec, TapRecord } from "./probes";
 import { Check, type CheckResult } from "./results";
-import { ensureFocus, probe, sleep, tapOn, waitFor, waitForGone, waitForSpec, type Transport } from "./transport";
+import { ensureFocus, probe, sleep, tapOn, typeChecked, waitFor, waitForGone, waitForSpec, type Transport } from "./transport";
 
 /** The thresholds, in one place. */
 export const thresholds = {
@@ -659,7 +659,7 @@ export class DeviceChecks {
     } else check.manual(`${noGestures}: with the keyboard up in a long note, scroll the note with a finger: the formatting bar stays on the keyboard.`);
 
     await probe(this.t, "caretToEnd", bodyField);
-    await this.t.type(" end");
+    await typeChecked(this.t, " end", bodyField, "the long note's body");
     await sleep(700);
     const typing = await probe(this.t, "formatBar");
     const caretClear = !!typing.caret && typing.barTop !== null && typing.caret.bottom <= typing.barTop + 0.5;
@@ -948,7 +948,7 @@ export class DeviceChecks {
       await this.t.press("Meta+k");
       const focused = await waitFor(() => probe(this.t, "focused"), (value) => !!value?.element?.includes("Search notes"), 3000);
       if (!check.expect(!!focused?.element?.includes("Search notes"), `⌘K focused the palette's search (${focused?.element ?? "nothing"})`)) return;
-      await this.t.type(command);
+      await typeChecked(this.t, command, paletteField, "the palette's search");
       const option: Spec = { role: "option", name: command };
       await waitForSpec(this.t, option, 3000);
       // The arrow keys move to the command when something else matched first.
