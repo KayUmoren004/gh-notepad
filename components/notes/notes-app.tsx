@@ -94,9 +94,12 @@ function Shell({ member }: { member: ShellMember }) {
     ({ instant = false, notebook }: { instant?: boolean; notebook?: string } = {}) => {
       const id = store.createNote({ notebook });
       setCreatedId(id);
-      show(id, { instant });
+      setAnimate(!instant);
+      // No sync asked for here: one running while the title is typed would push the part typed so far.
+      // The edit itself schedules the next sync, after typing pauses (the sync engine's typing pause).
+      route.open(id);
     },
-    [store, show],
+    [store, route],
   );
   const back = useCallback(({ instant = false }: { instant?: boolean } = {}) => {
     setAnimate(!instant);
