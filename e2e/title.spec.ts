@@ -27,6 +27,7 @@ test("a title typed while a sync re-titles the fresh note is what the note is ca
   await expect(otherTitle).toHaveValue(/^Untitled/);
   await page.getByRole("button", { name: "New note" }).click();
   await expect(page.getByRole("textbox", { name: "Title" })).toHaveValue(/^Untitled/);
+  await expect(page.getByRole("textbox", { name: "Title" })).toBeFocused();
   // Given text but no title, this device's note goes to GitHub as "Untitled" (an empty one would wait for a title).
   await page.keyboard.press("Enter");
   await expect(page.getByRole("textbox", { name: "Note text" })).toBeFocused();
