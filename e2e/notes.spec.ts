@@ -99,3 +99,40 @@ test("an edit on one device shows up on the other without a reload", async ({
     timeout: 20_000,
   });
 });
+
+test("a tag or a body edit the page shows survives a reload straight after it, and reaches GitHub", async ({ page, signInAs, fakeGitHub }, testInfo) => {
+  const title = `Reload soon ${testInfo.project.name} ${Date.now()}-${testInfo.repeatEachIndex}`;
+  const tag = `kept-${testInfo.repeatEachIndex}`;
+  await signInAs(member());
+  await page.getByRole("button", { name: "New note" }).click();
+  const titleField = page.getByRole("textbox", { name: "Title" });
+  await expect(titleField).toBeFocused();
+  await titleField.fill(title);
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("First line");
+  const body = page.getByRole("textbox", { name: "Note text" });
+  await expect(body).toHaveText("First line");
+  await expect(page.getByRole("status")).toHaveText("Synced", { timeout: 20_000 });
+
+  // A tag: reloaded as soon as its chip shows, as a person closing the tab would.
+  await page.getByRole("combobox", { name: "Add tag" }).click();
+  await page.keyboard.type(`${tag}\n`);
+  await expect(page.getByRole("button", { name: `Remove tag ${tag}` })).toBeVisible();
+  await page.reload();
+  await expect(titleField).toHaveValue(title, { timeout: 20_000 });
+  await expect(page.getByRole("button", { name: `Remove tag ${tag}` })).toBeVisible();
+
+  // A body edit: the same.
+  await body.press("End");
+  await page.keyboard.type(", then more");
+  await expect(body).toHaveText("First line, then more");
+  await page.reload();
+  await expect(titleField).toHaveValue(title, { timeout: 20_000 });
+  await expect(body).toHaveText("First line, then more");
+  await expect(page.getByRole("button", { name: `Remove tag ${tag}` })).toBeVisible();
+
+  await expect(page.getByRole("status")).toHaveText("Synced", { timeout: 20_000 });
+  const files = await fakeGitHub.files(member(), "my-notes");
+  expect(files[`${title}.md`]).toMatch(new RegExp(`\\ntags: \\[${tag}\\]\\n`));
+  expect(files[`${title}.md`]).toMatch(/\n---\nFirst line, then more\n$/);
+});

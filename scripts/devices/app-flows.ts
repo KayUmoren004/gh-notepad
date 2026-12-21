@@ -113,9 +113,8 @@ export class App {
     await tapOn(this.t, { role: "combobox", name: "Add tag" });
     await sleep(300);
     await this.t.type(`${tag}\n`);
+    // No wait after the chip shows: the app keeps an edit across a reload straight after it, and the checks rely on that.
     if (!(await waitForSpec(this.t, { role: "button", name: `Remove tag ${tag}` }))) throw new Error(`Tag ${tag} wasn't added`);
-    // The device store writes to IndexedDB a moment later: leaving the page at once can lose the tag.
-    await sleep(1500);
     await this.t.execute("document.activeElement && document.activeElement.blur && document.activeElement.blur(); return true;");
   }
 

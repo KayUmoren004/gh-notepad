@@ -6,6 +6,16 @@ import type { NotepadDatabase } from "./database";
  * marks them in a table's queue; a short trailing write (or `flush`) copies
  * every marked row to IndexedDB in one transaction. A failed write keeps
  * everything marked and tries again; nothing in memory is lost.
+ *
+ * A write must land even when it is the last thing a page does: `flush` runs
+ * from `pagehide` and `visibilitychange`, and the browser aborts any
+ * transaction the page hasn't committed once it is torn down (Chromium does on
+ * every reload). An IndexedDB transaction otherwise commits on its own only
+ * after its requests have answered, a round trip the page no longer gets. So
+ * `flush` starts its transaction, issues every request and calls `commit()`
+ * before it returns, without waiting for a write before it (IndexedDB runs
+ * overlapping read-write transactions in the order they began), and uses the
+ * connection directly: Dexie would issue the requests a promise later.
  */
 
 /** A table's marks: rows to write, and rows to delete from IndexedDB. */
@@ -19,7 +29,8 @@ export interface TableQueue<PrimaryKey> {
 /** One table's share of a write: what to write, how to put the marks back if it fails, what to say once it lands. */
 interface Pass {
   empty: boolean;
-  write: () => Promise<void>;
+  /** Issues the table's requests in `transaction`, at once. */
+  write: (transaction: IDBTransaction) => void;
   restore: () => void;
   written: () => void;
 }
@@ -66,19 +77,22 @@ export function queueTable<Row, PrimaryKey>({ table, row, keyOf, deleteFirst = f
       const deletions = [...removed];
       put.clear();
       removed.clear();
-      const deletes = async () => {
-        if (deletions.length > 0) await table.bulkDelete(deletions.map(([, primaryKey]) => primaryKey));
-      };
       return {
         empty: rows.length === 0 && deletions.length === 0,
-        write: async () => {
-          if (deleteFirst) await deletes();
-          if (rows.length > 0) await table.bulkPut(rows);
-          if (!deleteFirst) await deletes();
+        write: (transaction) => {
+          // Requests in one transaction run in the order they were made.
+          const store = transaction.objectStore(table.name);
+          const deletes = () => {
+            for (const [, primaryKey] of deletions) store.delete(primaryKey as IDBValidKey);
+          };
+          if (deleteFirst) deletes();
+          for (const copy of rows) store.put(copy);
+          if (!deleteFirst) deletes();
         },
         restore: () => {
           for (const copy of rows) put.add(keyOf(copy));
-          for (const [key, primaryKey] of deletions) removed.set(key, primaryKey);
+          // A row put back in memory since (and perhaps written by a later write) stays.
+          for (const [key, primaryKey] of deletions) if (!put.has(key) && row(key) === undefined) removed.set(key, primaryKey);
         },
         written: () => onWritten?.(rows),
       };
@@ -89,7 +103,10 @@ export function queueTable<Row, PrimaryKey>({ table, row, keyOf, deleteFirst = f
 export interface WriteBehind {
   /** Starts the trailing write, unless one is already waiting. */
   schedule: () => void;
-  /** Writes everything marked now; resolves once it (and any write before it) is done. */
+  /**
+   * Writes everything marked now, committed before it returns; resolves once
+   * it (and any write before it) is done.
+   */
   flush: () => Promise<void>;
 }
 
@@ -97,6 +114,7 @@ export interface WriteBehind {
 export function createWriteBehind(db: NotepadDatabase, tables: readonly QueuedTable<never>[], { delayMs }: { delayMs: number }): WriteBehind {
   let timer: ReturnType<typeof setTimeout> | undefined;
   let writing: Promise<void> = Promise.resolve();
+  const names = tables.map((queue) => queue.table.name);
 
   function schedule() {
     timer ??= setTimeout(() => void flush(), delayMs);
@@ -108,26 +126,49 @@ export function createWriteBehind(db: NotepadDatabase, tables: readonly QueuedTa
     const passes = tables.map((queue) => queue.take());
     if (passes.every((pass) => pass.empty)) return writing;
 
-    writing = writing.then(async () => {
-      try {
-        await db.transaction(
-          "rw",
-          tables.map((queue) => queue.table),
-          async () => {
-            for (const pass of passes) await pass.write();
-          },
-        );
-      } catch (error) {
+    const written = commit(db, names, passes).then(
+      () => {
+        for (const pass of passes) pass.written();
+      },
+      (error: unknown) => {
         // Keep everything marked and try again; nothing in memory is lost.
         for (const pass of passes) pass.restore();
         schedule();
         console.error("Saving to this device failed; retrying", error);
-        return;
-      }
-      for (const pass of passes) pass.written();
-    });
+      },
+    );
+    writing = Promise.all([writing, written]).then(() => undefined);
     return writing;
   }
 
   return { schedule, flush };
+}
+
+/**
+ * Writes `passes` in one read-write transaction, committed before this
+ * returns while the database is open (it always is but for a moment after
+ * another tab upgraded it); resolves once the transaction completes.
+ */
+function commit(db: NotepadDatabase, names: string[], passes: Pass[]): Promise<void> {
+  if (!db.isOpen()) return db.open().then(() => commit(db, names, passes));
+  return new Promise((resolve, reject) => {
+    let transaction: IDBTransaction | undefined;
+    try {
+      transaction = db.backendDB().transaction(names, "readwrite");
+      for (const pass of passes) pass.write(transaction);
+      // Not in every browser (Safari before 15): there it commits on its own, as before.
+      transaction.commit?.();
+    } catch (error) {
+      try {
+        transaction?.abort();
+      } catch {
+        // Already finished.
+      }
+      reject(error);
+      return;
+    }
+    const started = transaction;
+    started.oncomplete = () => resolve();
+    started.onabort = () => reject(started.error ?? new DOMException("The write was aborted", "AbortError"));
+  });
 }
