@@ -13,8 +13,9 @@ import { ShareStoreConflict, type ShareStore, type WriteCondition } from "./stor
  * - Conditional writes: `put` with `ifMatch` writes only if the blob still
  *   has that ETag, and fails with `BlobPreconditionFailedError` otherwise;
  *   `allowOverwrite: false` fails if the blob exists. The SDK doesn't name the
- *   error for that one, so any failure of a create is checked by reading the
- *   key again.
+ *   error for that one, and the service answers a write over a key deleted
+ *   since its read with a plain "key does not exist" error, so any other
+ *   failure of a conditional write is checked by reading the key again.
  * - Versions are ETags. `put` takes its ETag from the API's answer, `get`
  *   from the blob host's `ETag` header, and nothing documents that the two
  *   have the same form, so both are brought to one (`"<tag>"`, quoted as RFC
@@ -81,7 +82,7 @@ export function createBlobShareStore({ token, timeoutMs = 15_000 }: { token: str
         return versionOf(stored.etag, key);
       } catch (error) {
         if (error instanceof BlobPreconditionFailedError) throw new ShareStoreConflict(key);
-        if (ifVersion === null && (await store.read(key)) !== null) throw new ShareStoreConflict(key);
+        if (ifVersion !== undefined && (await changedFrom(key, ifVersion))) throw new ShareStoreConflict(key);
         throw error;
       }
     },
@@ -90,6 +91,19 @@ export function createBlobShareStore({ token, timeoutMs = 15_000 }: { token: str
       if (keys.length > 0) await limited((options) => del(keys.map(blobPathname), options));
     },
   };
+
+  /**
+   * Whether `key` no longer holds what a conditional write was conditioned on
+   * (`null`: nothing), read again after the write failed with something other
+   * than `BlobPreconditionFailedError`. The service answers a write over a key
+   * deleted since its read with a plain error, and names no error for a create
+   * over an existing blob. A read that fails too leaves the write's own error.
+   */
+  async function changedFrom(key: string, ifVersion: string | null): Promise<boolean> {
+    const now = await store.read(key).catch(() => undefined);
+    if (now === undefined) return false;
+    return ifVersion === null ? now !== null : now?.version !== ifVersion;
+  }
   return store;
 }
 

@@ -13,7 +13,8 @@ import {
  * Vercel Blob as `@vercel/blob` 3.x describes it in its type declarations and
  * changelog: `put` refuses an existing pathname unless `allowOverwrite`, and
  * with `ifMatch` writes only over that ETag, quoted as RFC 7232 has it
- * (`BlobPreconditionFailedError` otherwise); `put` answers the ETag from the
+ * (`BlobPreconditionFailedError` otherwise, and a plain `BlobError` when the
+ * key no longer exists, as the real service does); `put` answers the ETag from the
  * API's JSON, `get` from the blob host's `ETag` header (`""` without one), in
  * whatever form that header has (`headerForm`: not documented); `get`
  * answers `null` for nothing there. `list` is refused: the store must never
@@ -53,6 +54,9 @@ vi.mock("@vercel/blob", async (importActual) => {
     put: async (pathname: string, body: Buffer, options: { contentType: string; allowOverwrite?: boolean; ifMatch?: string; abortSignal?: AbortSignal }) => {
       await answer(options);
       const current = blob.files.get(pathname);
+      // Over a key that no longer exists the real service doesn't answer a precondition failure but a plain error
+      // (seen from `npm run check:share-store` against a real store, 2026-12-21).
+      if (options.ifMatch !== undefined && !current) throw new actual.BlobError("The specified key does not exist.");
       if (options.ifMatch !== undefined && current?.etag !== options.ifMatch) throw new actual.BlobPreconditionFailedError();
       // Not one of the SDK's named errors: the store must tell this case apart without one.
       if (options.ifMatch === undefined && !options.allowOverwrite && current) throw new actual.BlobError("This blob already exists");
