@@ -98,7 +98,28 @@ export const personAtBrowser: Operator = {
 /** After the person clicked "Sign in with GitHub" and dealt with GitHub, the app has them at /notes or /invite-only. */
 async function backOnAppAfterSignIn(page: Page, appUrl: string, timeout: number) {
   const origin = new URL(appUrl).origin;
-  await page.waitForURL((url) => url.origin === origin && (url.pathname.startsWith("/notes") || url.pathname.startsWith("/invite-only")), { timeout });
+  const landed = (url: URL) => !/(^|\.)github\.com$/.test(url.hostname) && (url.pathname.startsWith("/notes") || url.pathname.startsWith("/invite-only"));
+  const until = Date.now() + timeout;
+  let lastReport = 0;
+  while (Date.now() < until) {
+    if (page.isClosed()) throw new Error("The browser window was closed before the sign-in finished: nothing saved");
+    const url = new URL(page.url());
+    if (landed(url)) {
+      if (url.origin !== origin) {
+        throw new Error(
+          `The sign-in came back to ${url.origin}, not ${origin}: the deployment sends sign-ins to its NEXT_PUBLIC_APP_URL. Run this again with --app ${url.origin}`,
+        );
+      }
+      await page.waitForLoadState("domcontentloaded");
+      return;
+    }
+    if (Date.now() - lastReport > 20_000) {
+      lastReport = Date.now();
+      console.log(`    …waiting; the window is at ${url.origin}${url.pathname}`);
+    }
+    await page.waitForTimeout(500).catch(() => undefined);
+  }
+  throw new Error(`Not signed in within ${Math.round(timeout / 60_000)} minutes; the window was at ${page.isClosed() ? "(closed)" : page.url()}`);
 }
 
 export function fakeOperator(logins: Record<Account, string>): Operator {

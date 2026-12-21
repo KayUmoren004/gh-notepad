@@ -153,16 +153,28 @@ async function login(appUrl: string) {
   await page.goto(new URL("/notes", appUrl).href);
   log(`Sign in to ${appUrl} in the browser window that just opened (waiting up to 10 minutes)…`);
   const until = Date.now() + 600_000;
-  while (Date.now() < until) {
+  let lastReport = 0;
+  while (Date.now() < until && !page.isClosed()) {
     const signedIn = await page
       .evaluate(() => location.pathname.startsWith("/notes") && document.querySelector("[data-app-shell]") !== null)
       .catch(() => false);
     if (signedIn) break;
+    if (Date.now() - lastReport > 20_000) {
+      lastReport = Date.now();
+      const at = new URL(page.url());
+      log(`  …waiting; the window is at ${at.origin}${at.pathname}`);
+    }
     await sleep(1000);
   }
-  if (!(await page.evaluate(() => document.querySelector("[data-app-shell]") !== null).catch(() => false))) {
+  if (page.isClosed() || !(await page.evaluate(() => document.querySelector("[data-app-shell]") !== null).catch(() => false))) {
+    await browser.close().catch(() => undefined);
+    console.error(page.isClosed() ? "The browser window was closed before the sign-in finished; nothing saved." : "Not signed in within 10 minutes; nothing saved.");
+    process.exit(1);
+  }
+  const landedOn = new URL(page.url()).origin;
+  if (landedOn !== new URL(appUrl).origin) {
     await browser.close();
-    console.error("Not signed in within 10 minutes; nothing saved.");
+    console.error(`The sign-in came back to ${landedOn}, not ${new URL(appUrl).origin}: the deployment sends sign-ins to its NEXT_PUBLIC_APP_URL. Run this again with --url ${landedOn}`);
     process.exit(1);
   }
   mkdirSync(dirname(authFile), { recursive: true });
