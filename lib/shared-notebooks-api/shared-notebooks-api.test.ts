@@ -16,6 +16,13 @@ const notebook = {
 function createWorld() {
   const github = createFakeGitHub();
   const app = github.addOAuthApp({ callbackUrl: `${appUrl}/api/auth/callback` });
+  /** Requests GitHub answers otherwise this time: with a reply, or by never answering (a network failure). */
+  const refusals: { matches: (request: Request) => boolean; reply: () => Response | Promise<never> }[] = [];
+  const fetch: typeof globalThis.fetch = async (input, init) => {
+    const request = new Request(input, init);
+    const refusal = refusals.find(({ matches }) => matches(request.clone()));
+    return refusal ? refusal.reply() : github.fetch(request);
+  };
   const env = {
     NEXT_PUBLIC_APP_URL: appUrl,
     SESSION_SECRET: "a-test-session-secret-that-is-long-enough",
@@ -24,8 +31,8 @@ function createWorld() {
     OWNER_GITHUB_USER: "octo-owner",
     ALLOWED_GITHUB_USERS: "octo-friend, octo-member",
   };
-  const auth = authFromEnv(env, { fetch: github.fetch });
-  const api = sharedNotebooksApiFromEnv(env, { fetch: github.fetch });
+  const auth = authFromEnv(env, { fetch });
+  const api = sharedNotebooksApiFromEnv(env, { fetch });
 
   /** Signs `login` in through GitHub and returns the browser's cookies. */
   async function signIn(login: string): Promise<CookieJar> {
@@ -59,8 +66,17 @@ function createWorld() {
     return github.requests().slice(before);
   }
 
-  return { github, signIn, call, gitHubRequestsDuring };
+  /** Answers every matching GitHub request with `reply` from now on. */
+  function refuseGitHub(matches: (request: Request) => boolean, reply: () => Response | Promise<never>) {
+    refusals.push({ matches, reply });
+  }
+
+  return { github, signIn, call, gitHubRequestsDuring, refuseGitHub };
 }
+
+/** A repository update: the only PATCH to a repository itself. */
+const repositoryUpdate = ({ method, path }: { method: string; path: string }) =>
+  method === "PATCH" && /^\/repos\/[^/]+\/[^/]+$/.test(path);
 
 describe("shared-notebook routes", () => {
   it("refuse a request without a session, before asking GitHub anything", async () => {
@@ -308,5 +324,91 @@ describe("shared-notebook routes", () => {
 
     expect(response.status).toBe(403);
     expect(world.github.repo("octo-owner", "book-club")).toBeUndefined();
+  });
+});
+
+describe("listing notebooks repairs the description of the member's own shared notebooks", () => {
+  /** A notebook the owner tagged by hand on github.com: the topic, but not the app's description. */
+  const taggedByHand = { topics: ["gh-notepad-notebook"], description: "Our reading list", files: { "README.md": "# r\n" } };
+
+  it("gives a notebook the owner tagged by hand the shared-notebook description, after which its pending invitee can sign in", async () => {
+    const world = createWorld();
+    world.github.addRepo({ owner: "octo-owner", name: "book-club", ...taggedByHand });
+    world.github.invite("octo-owner", "book-club", "octo-stranger");
+    const turnedAway = await world.signIn("octo-stranger");
+    expect((await world.call("/api/notebooks", { as: turnedAway })).status).toBe(401);
+    const owner = await world.signIn("octo-owner");
+
+    const listed = await world.call("/api/notebooks", { as: owner });
+
+    expect(await listed.json()).toEqual({
+      notebooks: [{ owner: "octo-owner", repo: "book-club", branch: "main", kind: "shared", role: "owner" }],
+    });
+    expect(world.github.repo("octo-owner", "book-club")).toMatchObject({ description: SHARED_NOTEBOOK.description });
+    const stranger = await world.signIn("octo-stranger");
+    expect((await world.call("/api/notebooks", { as: stranger })).status).toBe(200);
+    expect(await (await world.call("/api/invitations", { as: stranger })).json()).toMatchObject({
+      invitations: [{ notebook: { owner: "octo-owner", repo: "book-club" } }],
+    });
+    expect(world.github.collaborators("octo-owner", "book-club")).toEqual([]);
+  });
+
+  it("never changes a notebook someone else owns, nor the member's personal notebook or untagged repositories", async () => {
+    const world = createWorld();
+    world.github.addRepo({ owner: "octo-member", name: "recipes", ...taggedByHand, collaborators: ["octo-owner"] });
+    world.github.addRepo({ owner: "octo-owner", name: "my-notes", topics: ["gh-notepad-notebook"], description: "Mine", files: { "a.md": "" } });
+    world.github.addRepo({ owner: "octo-owner", name: "some-code", description: "Code", files: { "main.ts": "" } });
+    const owner = await world.signIn("octo-owner");
+
+    const requests = await world.gitHubRequestsDuring(() => world.call("/api/notebooks", { as: owner }));
+
+    expect(requests.filter(repositoryUpdate)).toEqual([]);
+    expect(world.github.repo("octo-member", "recipes")).toMatchObject({ description: "Our reading list" });
+    expect(world.github.repo("octo-owner", "my-notes")).toMatchObject({ description: "Mine" });
+    expect(world.github.repo("octo-owner", "some-code")).toMatchObject({ description: "Code" });
+  });
+
+  it("sends nothing to GitHub beyond the listing when every description is already right", async () => {
+    const world = createWorld();
+    world.github.addRepo({ owner: "octo-owner", name: "book-club", ...notebook });
+    world.github.addRepo({ owner: "octo-owner", name: "recipes", ...notebook });
+    const owner = await world.signIn("octo-owner");
+
+    const requests = await world.gitHubRequestsDuring(() => world.call("/api/notebooks", { as: owner }));
+
+    expect(requests.map(({ method, path }) => `${method} ${path.split("?")[0]}`)).toEqual(["GET /user/repos"]);
+  });
+
+  it.each([
+    ["refuses it", () => Response.json({ message: "Must have admin rights to Repository." }, { status: 403 })],
+    ["no longer has the repository", () => Response.json({ message: "Not Found" }, { status: 404 })],
+    ["is rate limiting", () => Response.json({ message: "API rate limit exceeded" }, { status: 403, headers: { "x-ratelimit-remaining": "0" } })],
+    ["can't be reached", () => Promise.reject(new TypeError("fetch failed"))],
+  ])("still lists the notebooks when GitHub %s, and tries the repair again next time", async (_, reply) => {
+    const world = createWorld();
+    world.github.addRepo({ owner: "octo-owner", name: "book-club", ...taggedByHand });
+    world.github.addRepo({ owner: "octo-owner", name: "recipes", ...taggedByHand });
+    const owner = await world.signIn("octo-owner");
+    let attempts = 0;
+    world.refuseGitHub(
+      (request) => request.method === "PATCH" && new URL(request.url).pathname === "/repos/octo-owner/book-club",
+      () => {
+        attempts++;
+        return reply();
+      },
+    );
+
+    const listed = await world.call("/api/notebooks", { as: owner });
+
+    expect(listed.status).toBe(200);
+    expect(await listed.json()).toMatchObject({ notebooks: [{ repo: "book-club" }, { repo: "recipes" }] });
+    expect(world.github.repo("octo-owner", "book-club")).toMatchObject({ description: "Our reading list" });
+    expect(world.github.repo("octo-owner", "recipes")).toMatchObject({ description: SHARED_NOTEBOOK.description });
+    expect(attempts).toBe(1);
+
+    const requests = await world.gitHubRequestsDuring(() => world.call("/api/notebooks", { as: owner }));
+    expect(attempts).toBe(2);
+    // The repaired notebook isn't sent again.
+    expect(requests.filter(repositoryUpdate)).toEqual([]);
   });
 });

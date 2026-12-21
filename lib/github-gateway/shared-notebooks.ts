@@ -8,6 +8,8 @@ import { asRecord, GitHubError, nonEmptyString, type ApiCall } from "./http";
  * finding every notebook a member can open, and managing who collaborates.
  * GitHub is the permission system: a collaborator is whoever GitHub says has
  * access, and on a personal account's repository every collaborator can push.
+ * Listing a member's notebooks also repairs the description of the shared
+ * notebooks they own, which is all an invitation shows of a notebook.
  */
 
 /** The topic that marks a repository as a notebook. GitHub saves topics lowercase. */
@@ -37,7 +39,12 @@ export type InviteOutcome =
 
 /** Shared-notebook operations on GitHub, acting as one signed-in member. */
 export interface SharedNotebooksGitHub {
-  /** Every notebook the member owns or collaborates on: repositories tagged with the notebook topic, plus the personal notebook. */
+  /**
+   * Every notebook the member owns or collaborates on: repositories tagged with the notebook topic, plus the personal
+   * notebook. On the way it gives every shared notebook the member owns the shared-notebook description if it lacks
+   * it, so the notebook's pending invitees can tell it is one (ADR 0005); a repair GitHub refuses or can't make is
+   * skipped and tried at the next listing, and costs nothing when every description is already right.
+   */
   listNotebooks: () => Promise<RemoteNotebook[]>;
   /** The notebook at `owner/repo` if the member can open it and it is one (tagged, or their personal notebook); `null` otherwise. */
   findNotebook: (notebook: NotebookRepository) => Promise<RemoteNotebook | null>;
@@ -126,6 +133,31 @@ export function sharedNotebooksGitHub(api: ApiCall, login: string): SharedNotebo
     return { owner, repo, branch, kind: personal ? "personal" : "shared", role: owned ? "owner" : "collaborator" };
   }
 
+  /**
+   * Whether `repo` is a shared notebook the member owns and administers whose
+   * description isn't the one the app gives shared notebooks (tagged by hand on
+   * github.com, or its description changed), so its pending invitees can't tell
+   * it is a notebook (ADR 0005). Never someone else's, nor the personal notebook.
+   */
+  function lacksSharedDescription(notebook: RemoteNotebook, repo: unknown): boolean {
+    const body = asRecord(repo);
+    return (
+      notebook.kind === "shared" &&
+      sameLogin(notebook.owner, login) &&
+      asRecord(body.permissions).admin === true &&
+      body.description !== SHARED_NOTEBOOK_DESCRIPTION
+    );
+  }
+
+  /** Sets the shared-notebook description. A refusal or failure is skipped: the next listing tries again. */
+  async function giveSharedDescription(notebook: NotebookRepository): Promise<void> {
+    try {
+      await api(repoPath(notebook), { method: "PATCH", body: { description: SHARED_NOTEBOOK_DESCRIPTION } });
+    } catch {
+      // Lost rights, a deleted repository, rate limiting or the network: the listing stands without the repair.
+    }
+  }
+
   async function exists(path: string): Promise<boolean> {
     try {
       await api(path);
@@ -139,7 +171,16 @@ export function sharedNotebooksGitHub(api: ApiCall, login: string): SharedNotebo
   return {
     listNotebooks: async () => {
       const repos = await all("/user/repos?affiliation=owner,collaborator");
-      return repos.map(notebookFrom).filter((notebook) => notebook !== null);
+      const notebooks: RemoteNotebook[] = [];
+      const repairs: Promise<void>[] = [];
+      for (const repo of repos) {
+        const notebook = notebookFrom(repo);
+        if (!notebook) continue;
+        notebooks.push(notebook);
+        if (lacksSharedDescription(notebook, repo)) repairs.push(giveSharedDescription(notebook));
+      }
+      await Promise.all(repairs);
+      return notebooks;
     },
 
     findNotebook: async (notebook) => {
