@@ -92,7 +92,7 @@ export class AndroidEmulator {
   }
 
   async shell(...args: string[]) {
-    const { stdout } = await run(this.tools.adb, ["-s", this.serial, "shell", ...args]);
+    const { stdout } = await run(this.tools.adb, ["-s", this.serial, "shell", ...args], { maxBuffer: 20_000_000 });
     return stdout.trim();
   }
 
