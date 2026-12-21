@@ -136,3 +136,81 @@ test("a tag or a body edit the page shows survives a reload straight after it, a
   expect(files[`${title}.md`]).toMatch(new RegExp(`\\ntags: \\[${tag}\\]\\n`));
   expect(files[`${title}.md`]).toMatch(/\n---\nFirst line, then more\n$/);
 });
+
+test.describe("phone", () => {
+  test.skip(({ isMobile }) => !isMobile, "touch screens only");
+
+  test("typing at the end of a long note keeps the caret above the formatting bar, which clears the home indicator only while the keyboard is down", async ({
+    page,
+    context,
+    signInAs,
+    fakeGitHub,
+  }) => {
+    // A phone with a home indicator, as an iPhone 15 Pro has.
+    const devTools = await context.newCDPSession(page);
+    await devTools.send("Emulation.setSafeAreaInsetsOverride", { insets: { top: 59, right: 0, bottom: 34, left: 0 } });
+    await signInAs(member());
+    // The notebook exists once the first sync is over.
+    await expect(page).toHaveURL("/notes");
+    await page.waitForLoadState("networkidle");
+    const id = crypto.randomUUID();
+    const lines = Array.from({ length: 80 }, (_, index) => `Line ${index + 1} of a long note, long enough to scroll past the keyboard.`);
+    await fakeGitHub.commitFiles(member(), "my-notes", {
+      message: "A long note",
+      files: { [`Long note ${id}.md`]: `---\nid: ${id}\n---\n${lines.join("\n\n")}\n` },
+    });
+    await page.goto(`/notes/${id}`);
+    const body = page.getByRole("textbox", { name: "Note text" });
+    await expect(body).toContainText("Line 80", { timeout: 20_000 });
+    await body.getByText("Line 2 of").click();
+    const bar = page.getByRole("toolbar", { name: "Formatting", exact: true });
+    await expect(bar).toBeVisible();
+
+    /** Where the bar, its buttons and the caret are, and the bottom of the visible page. */
+    const measure = () =>
+      page.evaluate(() => {
+        const toolbar = document.querySelector('[role="toolbar"][aria-label="Formatting"]');
+        if (!toolbar) throw new Error("no formatting bar");
+        const box = toolbar.getBoundingClientRect();
+        const buttons = Math.max(...[...toolbar.querySelectorAll("button")].map((button) => button.getBoundingClientRect().bottom));
+        const range = getSelection()?.getRangeAt(0).cloneRange();
+        range?.collapse(false);
+        const caret = range?.getBoundingClientRect();
+        const viewport = window.visualViewport;
+        return {
+          barTop: box.top,
+          barBottom: box.bottom,
+          buttonsBottom: buttons,
+          caretBottom: caret && caret.height > 0 ? caret.bottom : null,
+          visibleBottom: (viewport?.offsetTop ?? 0) + (viewport?.height ?? innerHeight),
+          innerHeight,
+        };
+      });
+    const typeAtEnd = async (text: string) => {
+      await body.press("Control+End");
+      await page.keyboard.type(text);
+    };
+
+    // No software keyboard (a hardware one, or the keyboard hidden): the bar sits on the screen's bottom edge, its buttons clear of the home indicator.
+    await typeAtEnd(" end");
+    await expect.poll(async () => (await measure()).caretBottom).not.toBeNull();
+    let at = await measure();
+    expect(Math.round(at.barBottom)).toBe(at.innerHeight);
+    expect(at.buttonsBottom).toBeLessThanOrEqual(at.innerHeight - 34);
+    expect(at.caretBottom).toBeLessThanOrEqual(at.barTop);
+
+    // The software keyboard up (it shrinks the visual viewport on iOS): no home indicator to clear, so the bar rests right on the keyboard.
+    const keyboardHeight = 336;
+    await page.evaluate((height) => {
+      const viewport = window.visualViewport;
+      if (!viewport) throw new Error("no visual viewport");
+      Object.defineProperty(viewport, "height", { configurable: true, get: () => innerHeight - height });
+      viewport.dispatchEvent(new Event("resize"));
+    }, keyboardHeight);
+    await expect.poll(async () => Math.round((await measure()).barBottom)).toBe(at.innerHeight - keyboardHeight);
+    await typeAtEnd(" and more");
+    at = await measure();
+    expect(at.barBottom - at.buttonsBottom).toBeLessThanOrEqual(8);
+    expect(at.caretBottom).toBeLessThanOrEqual(at.barTop);
+  });
+});

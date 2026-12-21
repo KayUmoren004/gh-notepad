@@ -27,16 +27,21 @@ import { ToolbarButton } from "./toolbar-button";
 /**
  * Keeps `bar` on top of the software keyboard. The keyboard shrinks the visual
  * viewport; on iOS the layout viewport (which `position: fixed` follows) keeps
- * its height, so the bar is lifted by the difference.
+ * its height, so the bar is lifted by the difference, and marked
+ * `data-keyboard="up"`: the keyboard covers the home indicator, so the bar
+ * drops the bottom inset it otherwise keeps clear and rests on the keyboard.
  */
-function useAboveKeyboard(visible: boolean): RefObject<HTMLDivElement | null> {
+function useAboveKeyboard(visible: boolean, room: FormatBarRoom): RefObject<HTMLDivElement | null> {
   const bar = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
     const viewport = window.visualViewport;
     if (!visible || !viewport) return;
     const place = () => {
-      const covered = window.innerHeight - viewport.height - viewport.offsetTop;
-      if (bar.current) bar.current.style.transform = covered > 0 ? `translateY(${-covered}px)` : "";
+      const covered = Math.max(0, window.innerHeight - viewport.height - viewport.offsetTop);
+      room.keyboard(covered);
+      if (!bar.current) return;
+      bar.current.style.transform = covered > 0 ? `translateY(${-covered}px)` : "";
+      bar.current.dataset.keyboard = covered > 0 ? "up" : "down";
     };
     place();
     viewport.addEventListener("resize", place);
@@ -44,22 +49,65 @@ function useAboveKeyboard(visible: boolean): RefObject<HTMLDivElement | null> {
     return () => {
       viewport.removeEventListener("resize", place);
       viewport.removeEventListener("scroll", place);
+      room.keyboard(0);
     };
-  }, [visible]);
+  }, [visible, room]);
   return bar;
+}
+
+/**
+ * Room for what the formatting bar covers: the bar, whose height changes with
+ * the bottom inset, and the keyboard under it where the keyboard leaves the
+ * layout viewport as it was (iOS).
+ *
+ * - As the editor's `scrollMargin` and `scrollThreshold`: `top` above the
+ *   caret, and below it `top` more than all the bar covers, measured each
+ *   time the editor scrolls the caret into view.
+ * - On the editor's content (`attachContent`): bottom padding for the keyboard
+ *   while it is up, so the end of a long note can still scroll clear of it.
+ */
+export class FormatBarRoom {
+  readonly left = 0;
+  readonly right = 0;
+  private bar: HTMLElement | null = null;
+  private content: HTMLElement | null = null;
+
+  constructor(readonly top: number) {}
+
+  get bottom(): number {
+    const barTop = this.bar?.getBoundingClientRect().top;
+    return this.top + (barTop === undefined ? 0 : Math.max(0, window.innerHeight - barTop));
+  }
+
+  /** Called with the bar's element as it shows, and `null` as it goes. */
+  attach(bar: HTMLElement | null) {
+    this.bar = bar;
+  }
+
+  /** Called with the editor content's element, which already leaves room for the bar itself. */
+  attachContent(content: HTMLElement | null) {
+    this.content = content;
+  }
+
+  /** How much of the layout viewport the keyboard covers now. */
+  keyboard(covered: number) {
+    this.content?.style.setProperty("--keyboard-cover", `${covered}px`);
+  }
 }
 
 interface MobileFormatBarProps {
   editor: Editor;
+  /** Told where the bar is, so the editor keeps the caret clear of it. */
+  room: FormatBarRoom;
   slashMenu: SlashMenuStore;
   linking: boolean;
   setLinking: (linking: boolean) => void;
 }
 
 /** The formatting bar for touch screens, shown above the keyboard while the note has focus. */
-export function MobileFormatBar({ editor, slashMenu, linking, setLinking }: MobileFormatBarProps) {
+export function MobileFormatBar({ editor, room, slashMenu, linking, setLinking }: MobileFormatBarProps) {
   const [visible, setVisible] = useState(false);
-  const bar = useAboveKeyboard(visible);
+  const barRef = useAboveKeyboard(visible, room);
   const state = useEditorState({
     editor,
     selector: ({ editor: e }) => ({
@@ -82,7 +130,7 @@ export function MobileFormatBar({ editor, slashMenu, linking, setLinking }: Mobi
     const show = () => setVisible(true);
     // Focus moving into the bar (its link field) keeps it open.
     const hide = () =>
-      requestAnimationFrame(() => setVisible(editor.isFocused || !!bar.current?.contains(document.activeElement)));
+      requestAnimationFrame(() => setVisible(editor.isFocused || !!barRef.current?.contains(document.activeElement)));
     editor.on("focus", show);
     editor.on("blur", hide);
     if (editor.isFocused) requestAnimationFrame(show);
@@ -90,7 +138,7 @@ export function MobileFormatBar({ editor, slashMenu, linking, setLinking }: Mobi
       editor.off("focus", show);
       editor.off("blur", hide);
     };
-  }, [editor, bar]);
+  }, [editor, barRef]);
 
   if (!visible) return null;
 
@@ -98,10 +146,13 @@ export function MobileFormatBar({ editor, slashMenu, linking, setLinking }: Mobi
 
   return createPortal(
     <div
-      ref={bar}
+      ref={(element) => {
+        barRef.current = element;
+        room.attach(element);
+      }}
       role="toolbar"
       aria-label="Formatting"
-      className="fixed inset-x-0 bottom-0 z-40 border-t bg-popover pb-safe px-safe will-change-transform"
+      className="fixed inset-x-0 bottom-0 z-40 border-t bg-popover pb-safe px-safe will-change-transform data-[keyboard=up]:pb-0"
     >
       <div className="flex items-center gap-1 overflow-x-auto overscroll-x-contain px-2 py-1 [scrollbar-width:none]">
         {linking ? (

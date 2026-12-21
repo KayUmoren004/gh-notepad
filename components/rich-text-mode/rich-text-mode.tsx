@@ -11,7 +11,7 @@ import { cn } from "@/lib/utils";
 import { FormatBar, TableBar } from "./format-bar";
 import { ImageFiles, ImageHandlerSource, type ImageHandlers, withImageViews } from "./images";
 import { useInputModality } from "./input-modality";
-import { MobileFormatBar } from "./mobile-format-bar";
+import { FormatBarRoom, MobileFormatBar } from "./mobile-format-bar";
 import { type PickImage, SlashCommand, SlashMenu, SlashMenuStore } from "./slash-menu";
 
 export type { ImageHandlers } from "./images";
@@ -100,6 +100,8 @@ export function RichTextMode({
   const [imageHandlers] = useState(() => new ImageHandlerSource(handlers));
   const [linking, setLinking] = useState(false);
   const modality = useInputModality();
+  // Keeps the cursor clear of the formatting bar on a phone, and of the keyboard under it.
+  const [scrollRoom] = useState(() => new FormatBarRoom(16));
 
   useEffect(() => {
     handlers.current = { onChange, onPickImage, onImageFile, imageSrc };
@@ -127,9 +129,8 @@ export function RichTextMode({
         "aria-label": label,
         autocapitalize: "sentences",
       },
-      // Keep the cursor clear of the formatting bar above a phone's keyboard.
-      scrollMargin: { top: 16, bottom: 80, left: 0, right: 0 },
-      scrollThreshold: { top: 16, bottom: 80, left: 0, right: 0 },
+      scrollMargin: scrollRoom,
+      scrollThreshold: scrollRoom,
     },
     onUpdate: ({ editor: current }) => {
       const markdown = getMarkdown(current);
@@ -184,14 +185,19 @@ export function RichTextMode({
   }, [editor, value]);
 
   return (
-    <div data-rich-text-mode className={cn("relative pointer-coarse:pb-16", className)}>
+    <div
+      ref={(element) => scrollRoom.attachContent(element)}
+      data-rich-text-mode
+      // Room for the formatting bar on a touch screen, and the keyboard under it while it is up (iOS).
+      className={cn("relative pointer-coarse:pb-[calc(var(--spacing)*16+var(--keyboard-cover,0px))]", className)}
+    >
       {editor ? <EditorContent editor={editor} /> : <div aria-busy="true" aria-label={label} className="min-h-48" />}
       {editor && (
         <>
           <FormatBar editor={editor} modality={modality} linking={linking} setLinking={setLinking} />
           <TableBar editor={editor} modality={modality} />
           <SlashMenu store={slashMenu} />
-          <MobileFormatBar editor={editor} slashMenu={slashMenu} linking={linking} setLinking={setLinking} />
+          <MobileFormatBar editor={editor} room={scrollRoom} slashMenu={slashMenu} linking={linking} setLinking={setLinking} />
         </>
       )}
     </div>
