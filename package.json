@@ -15,7 +15,9 @@
     "test:watch": "vitest",
     "test:e2e": "playwright test",
     "fake-github": "tsx test/fake-github/main.ts",
-    "check:share-store": "tsx --conditions=react-server scripts/check-share-store.ts"
+    "check:share-store": "tsx --conditions=react-server scripts/check-share-store.ts",
+    "smoke:login": "tsx scripts/smoke/main.ts login",
+    "smoke": "tsx scripts/smoke/main.ts run"
   },
   "dependencies": {
     "@base-ui/react": "^1.0.0",
