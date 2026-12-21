@@ -53,13 +53,58 @@
  * the first that makes a click (with a coordinate mapping if the events land
  * elsewhere), and the first pointer method that goes down and comes up for
  * holds and swipes.
+ *
+ * Typing. What WebKit's source says (same tree, read 2026-12-21):
+ *   - Source/WebDriver/Session.cpp elementSendKeys: focuses the element from
+ *     script, then sends performKeyboardInteractions with InsertByKey "text" for
+ *     each character (virtual keys such as Enter as "key").
+ *   - Source/WebKit/UIProcess/Automation/WebAutomationSession.cpp
+ *     performKeyboardInteractions: InsertByKey text → platformSimulateKeySequence;
+ *     W3C key actions go SimulatedInputDispatcher.cpp → simulateKeyboardInteraction
+ *     → platformSimulateKeyboardInteraction (KeyPress/KeyRelease).
+ *   - ios/WebAutomationSessionIOS.mm: both build ::WebEvent key-downs and key-ups
+ *     (keyCode 0, the characters given) and hand them to
+ *     page.handleKeyboardEvent(… HandledByInputMethod::No). So Send Keys and key
+ *     actions arrive the same way: as a hardware keyboard's key events, which
+ *     the page sees as keydown/keyup (why ⌘K works).
+ *   - Inserting the character is a separate step: WebProcess/WebPage/ios/
+ *     WebPageIOS.mm handleEditingKeyboardEvent asks the UI process
+ *     (InterpretKeyEvent), and UIProcess/ios/WKContentViewInteraction.mm
+ *     _interpretKeyEvent inserts only through UIKit's keyboard
+ *     ([UIKeyboardImpl addInputString:]) or, with BrowserEngineKit, the system
+ *     input delegate (shouldDeferEventHandlingToSystemForTextInput); with no
+ *     input delegate it returns NO and nothing is inserted. A field focused
+ *     without an active text input session can therefore get keydown/keyup and
+ *     no text, which fits the owner's run (iOS 26.5): the palette's search had
+ *     focus "by tap" and read "" after Send Keys.
+ * The typing calibration (calibrate.ts) tries, on a text input and on a
+ * contenteditable: Element Send Keys, key actions (keyDown/keyUp per
+ * grapheme), and `document.execCommand("insertText")` from script (it edits
+ * as the editor would and fires input, so React's onChange and ProseMirror's
+ * DOM observer take it as typing; no key events, and per the Input Events spec
+ * no beforeinput; reported as synthetic), and uses the first that fills each kind. Enter and Tab go as key
+ * actions if their keydown reaches the field, else as KeyboardEvents
+ * dispatched from script on the focused element (React's root listener handles
+ * those; the browser doesn't act on them, so Tab doesn't move focus).
  */
 import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { writeFileSync } from "node:fs";
 import { promisify } from "node:util";
 import { interpolate } from "./playwright-transport";
 import { probeScript, type Spec } from "./probes";
-import { identity, sleep, type InputChoice, type InputMethod, type Mapping, type Point, type Transport } from "./transport";
+import {
+  identity,
+  sleep,
+  type InputChoice,
+  type InputMethod,
+  type KeyMethod,
+  type Mapping,
+  type Point,
+  type Transport,
+  type TypingChoice,
+  type TypingInUse,
+  type TypingMethod,
+} from "./transport";
 import { elementIdOf, keys, WebDriverError, WebDriverSession, type Action } from "./webdriver";
 
 const run = promisify(execFile);
@@ -200,6 +245,19 @@ const pointerMethods: Record<string, Omit<PointerInput, "mapping"> & { label: st
   "touch-up-pause": { label: "touch actions (pause after up)", pointerType: "touch", sequence: "up-pause" },
   "touch-release": { label: "touch actions (up through release actions)", pointerType: "touch", sequence: "release" },
   mouse: { label: "mouse actions", pointerType: "mouse", sequence: "move-down-up" },
+};
+
+/** How text is typed: in the order the typing calibration tries them (see the top of this file). */
+const typingMethods: Record<string, { label: string; kind: "keyboard" | "script" }> = {
+  "send-keys": { label: "send keys", kind: "keyboard" },
+  "key-actions": { label: "key actions", kind: "keyboard" },
+  "insert-text": { label: "script insertText", kind: "script" },
+};
+
+/** How Enter and Tab are pressed, in order. */
+const keyMethods: Record<string, { label: string; kind: "keyboard" | "script" }> = {
+  "key-actions": { label: "key actions", kind: "keyboard" },
+  dispatch: { label: "dispatched KeyboardEvent", kind: "script" },
 };
 
 /** A Safari session on one simulator, as a transport. */
@@ -404,15 +462,76 @@ Promise.resolve().then(function () { return (async function () { ${script} })();
     ]);
   }
 
-  async type(text: string, field?: Spec) {
-    const element = (field ? await this.elementFrom(probeScript("element", [field])) : null) ?? (await this.s.activeElement());
-    await this.s.sendKeys(element, text.replace(/\n/g, keys.Enter));
+  /** Until the typing calibration says otherwise: Element Send Keys for text, key actions for Enter and Tab. */
+  private typingChoice: { input: string; editable: string; keys: string } = { input: "send-keys", editable: "send-keys", keys: "key-actions" };
+
+  typingMethods(): TypingMethod[] {
+    return Object.entries(typingMethods).map(([id, method]) => ({ id, label: method.label, kind: method.kind, type: (text: string, field: Spec) => this.typeBy(id, text, field) }));
   }
 
-  async press(chord: string) {
-    const parts = chord.split("+").map((part) => keys[part] ?? part);
-    const actions: Action[] = [...parts.map((value) => ({ type: "keyDown", value })), ...[...parts].reverse().map((value) => ({ type: "keyUp", value }))];
+  keyMethods(): KeyMethod[] {
+    return Object.entries(keyMethods).map(([id, method]) => ({ id, label: method.label, kind: method.kind, press: (key: string) => this.pressBy(id, key) }));
+  }
+
+  useTyping(choice: TypingChoice) {
+    // Where nothing worked, keep what was used before: the checks' own verification names it when the text doesn't land.
+    this.typingChoice = {
+      input: choice.input && choice.input in typingMethods ? choice.input : this.typingChoice.input,
+      editable: choice.editable && choice.editable in typingMethods ? choice.editable : this.typingChoice.editable,
+      keys: choice.keys && choice.keys in keyMethods ? choice.keys : this.typingChoice.keys,
+    };
+  }
+
+  get typing(): TypingInUse {
+    const label = (id: string, table: Record<string, { label: string; kind: string }>) => `${table[id].label}${table[id].kind === "script" ? " (synthetic)" : ""}`;
+    return { input: label(this.typingChoice.input, typingMethods), editable: label(this.typingChoice.editable, typingMethods), keys: label(this.typingChoice.keys, keyMethods) };
+  }
+
+  private async typeBy(id: string, text: string, field?: Spec) {
+    if (id === "send-keys") {
+      // WebDriver focuses the element itself (Source/WebDriver/Session.cpp elementSendKeys).
+      const element = (field ? await this.elementFrom(probeScript("element", [field])) : null) ?? (await this.s.activeElement());
+      await this.s.sendKeys(element, text);
+      return;
+    }
+    if (field && !(await this.execute(probeScript("isFocused", [field])))) await this.execute(probeScript("focus", [field]));
+    if (id === "key-actions") {
+      // One key per grapheme, down then up (W3C: a key action's value is a single grapheme).
+      const graphemes = [...new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(text)].map((part) => part.segment);
+      await this.s.performActions([{ type: "key", id: "keyboard", actions: graphemes.flatMap((value) => [{ type: "keyDown", value }, { type: "keyUp", value }]) }]);
+      return;
+    }
+    if (!(await this.execute(probeScript("insertText", [text])))) throw new Error("execCommand(\"insertText\") didn't run (nothing focused, or the command was refused)");
+  }
+
+  private async pressBy(id: string, chord: string) {
+    const parts = chord.split("+");
+    if (id === "dispatch") {
+      await this.execute(probeScript("dispatchKey", [parts[parts.length - 1], parts.slice(0, -1)]));
+      return;
+    }
+    const values = parts.map((part) => keys[part] ?? part);
+    const actions: Action[] = [...values.map((value) => ({ type: "keyDown", value })), ...[...values].reverse().map((value) => ({ type: "keyUp", value }))];
     await this.s.performActions([{ type: "key", id: "keyboard", actions }]);
+  }
+
+  /** Text by the method calibrated for the field's kind; each newline is Enter, as `press` sends it. */
+  async type(text: string, field?: Spec) {
+    const lines = text.split("\n");
+    for (let index = 0; index < lines.length; index++) {
+      // After an Enter, whatever has focus now (Enter in a note's title moves to its body).
+      const target = index === 0 ? field : undefined;
+      if (lines[index]) {
+        const kind = (await this.execute(probeScript("fieldKind", [target ?? null]))) === "editable" ? "editable" : "input";
+        await this.typeBy(this.typingChoice[kind], lines[index], target);
+      }
+      if (index < lines.length - 1) await this.press("Enter");
+    }
+  }
+
+  /** Enter and Tab by the calibrated key method; other keys and chords (Escape, the arrows, ⌘K) as key actions. */
+  async press(chord: string) {
+    await this.pressBy(chord === "Enter" || chord === "Tab" ? this.typingChoice.keys : "key-actions", chord);
   }
 
   async screenshot(path: string) {

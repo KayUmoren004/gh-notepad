@@ -7,7 +7,8 @@
  *
  * What input actually reaches the page is found out once per session by the
  * input calibration (calibrate.ts), from the ways a transport offers
- * (`inputMethods`), and handed back with `useInput`.
+ * (`inputMethods`), and handed back with `useInput`; typing likewise, from
+ * `typingMethods` and `keyMethods`, handed back with `useTyping`.
  */
 import { probeScript, type ProbeLibrary, type ProbeName, type Spec } from "./probes";
 
@@ -49,6 +50,43 @@ export interface InputChoice {
   pointer: { id: string; mapping: Mapping } | null;
 }
 
+/** The two kinds of field typing is calibrated on: a text input (or textarea) and a contenteditable (the note body). */
+export type FieldKind = "input" | "editable";
+
+/** One way a transport can put text in a field, for the typing calibration to try. */
+export interface TypingMethod {
+  id: string;
+  /** e.g. "send keys", "key actions": the calibration's report names it. */
+  label: string;
+  /** Script methods put the text in from page script (no key events); the report marks them synthetic. */
+  kind: "keyboard" | "script";
+  /** Types `text` (no newlines) into `field`, which has focus. */
+  type(text: string, field: Spec): Promise<void>;
+}
+
+/** One way a transport can press Enter or Tab, for the typing calibration to try. */
+export interface KeyMethod {
+  id: string;
+  label: string;
+  kind: "keyboard" | "script";
+  /** Presses `key` ("Enter", "Tab") on what has focus. */
+  press(key: string): Promise<void>;
+}
+
+/** What the typing calibration chose (method ids): per field kind, and for Enter and Tab; null where nothing worked. */
+export interface TypingChoice {
+  input: string | null;
+  editable: string | null;
+  keys: string | null;
+}
+
+/** How a transport types now, as labels for messages. */
+export interface TypingInUse {
+  input: string;
+  editable: string;
+  keys: string;
+}
+
 export interface Transport {
   /** e.g. "Android Chrome (Pixel 7 API 35)". */
   readonly label: string;
@@ -78,6 +116,14 @@ export interface Transport {
   inputMethods?(): InputMethod[];
   /** Uses what the calibration found from now on. */
   useInput?(choice: InputChoice): void;
+  /** The ways this transport can type, in the order the typing calibration tries them (absent: its own `type`). */
+  typingMethods?(): TypingMethod[];
+  /** The ways this transport can press Enter and Tab, in order (absent: its own `press`). */
+  keyMethods?(): KeyMethod[];
+  /** Uses what the typing calibration found from now on. */
+  useTyping?(choice: TypingChoice): void;
+  /** How it types now; absent means its own keyboard. */
+  readonly typing?: TypingInUse;
   /** Clicks the element `spec` finds the way the automation itself does (WebDriver Element Click), where it has one. */
   clickElement?(spec: Spec): Promise<void>;
   setOffline?(offline: boolean): Promise<void>;
@@ -132,6 +178,11 @@ export async function ensureFocus(transport: Transport, spec: Spec, waitMs = 150
   }
   if (await probe(transport, "focus", spec)) return "script focus";
   return null;
+}
+
+/** How `t` types into a field of `kind`, or presses Enter and Tab, for messages. */
+export function typingLabel(t: Transport, kind: FieldKind | "keys") {
+  return t.typing?.[kind] ?? "keyboard";
 }
 
 export async function waitForSpec(transport: Transport, spec: Spec, timeoutMs = 10_000) {

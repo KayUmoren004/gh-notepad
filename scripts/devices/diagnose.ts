@@ -1,16 +1,16 @@
 /**
- * `npm run devices -- --diagnose`: on each simulator, only the input
- * calibration (calibrate.ts) and a short smoke of the app flows the checks
+ * `npm run devices -- --diagnose`: on each simulator, only the input and
+ * typing calibrations (calibrate.ts) and a short smoke of the app flows the checks
  * stand on: the palette opened by a tap, a note created by a tap (and deleted
  * for good), and ⌘K on the iPad. Each step says which input did it, so one run
  * answers why taps do or don't work before the full checks are run.
  */
 import { join } from "node:path";
 import { App, paletteField, sidebar } from "./app-flows";
-import { calibrateInput, type Calibration } from "./calibrate";
+import { calibrateInput, calibrateTyping, type Calibration, type TypingCalibration } from "./calibrate";
 import type { Spec } from "./probes";
 import { Check, type CheckResult } from "./results";
-import { ensureFocus, probe, tapOn, waitFor, waitForGone, waitForSpec, type Transport } from "./transport";
+import { ensureFocus, probe, tapOn, typingLabel, waitFor, waitForGone, waitForSpec, type Transport } from "./transport";
 
 export interface DiagnoseTarget {
   /** e.g. "iPhone 17 Pro Max (iOS 26.5), Safari". */
@@ -33,7 +33,7 @@ export async function diagnoseDevice(
   target: DiagnoseTarget,
   run: { id: string; dir: string; appUrl: string },
   log: (line: string) => void,
-): Promise<{ results: CheckResult[]; calibration: Calibration | null; summary: string[] }> {
+): Promise<{ results: CheckResult[]; calibration: Calibration | null; typing: TypingCalibration | null; summary: string[] }> {
   const app = new App(t, run.appUrl);
   const results: CheckResult[] = [];
   const summary: string[] = [];
@@ -57,15 +57,22 @@ export async function diagnoseDevice(
   };
 
   let calibration: Calibration | null = null;
+  let typing: TypingCalibration | null = null;
   await step("D.1", "Input calibration", async (check) => {
     await app.home();
     calibration = await calibrateInput(t);
     for (const line of calibration.lines) check.info(line);
     check.expect(calibration.choice !== null, `taps: ${calibration.summary}`);
     check.info(calibration.gestures ? "held presses and swipes: through pointer actions" : "held presses and swipes: nothing reaches the page; the checks that need them report MANUAL");
+    typing = await calibrateTyping(t);
+    for (const line of typing.lines) check.info(`typing tried: ${line}`);
+    const { input, editable, keys } = typing.choice;
+    check.expect(input !== null && editable !== null && keys !== null, `typing: ${typing.summary}`);
   });
   const found = calibration as Calibration | null;
+  const typingFound = typing as TypingCalibration | null;
   summary.push(`input: ${found?.summary ?? "calibration failed"}`);
+  summary.push(`typing: ${typingFound?.summary ?? "calibration failed"}`);
 
   const search: Spec = { role: "button", name: "Search", within: sidebar };
   const palette = await step("D.2", "Palette opened by a tap", async (check) => {
@@ -83,7 +90,7 @@ export async function diagnoseDevice(
     check.expect(how !== null, `the palette's search took focus${how ? ` (by ${how})` : ": no"}`);
     await t.type("zz", paletteField);
     const typed = await probe(t, "value", paletteField);
-    check.expect(typed === "zz", `typing reached the search field (it reads ${JSON.stringify(typed)})`);
+    check.expect(typed === "zz", `typing reached the search field by ${typingLabel(t, "input")} (it reads ${JSON.stringify(typed)})`);
     await app.closePalette();
     check.expect(await waitForGone(t, paletteField, 3000), "the palette closed");
   });
@@ -117,5 +124,5 @@ export async function diagnoseDevice(
     });
     summary.push(`⌘K: ${command.status}`);
   }
-  return { results, calibration: found, summary };
+  return { results, calibration: found, typing: typingFound, summary };
 }

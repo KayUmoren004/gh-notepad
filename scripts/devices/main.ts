@@ -19,7 +19,7 @@ import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { chromium } from "playwright";
 import { AndroidEmulator, androidTools } from "./android";
-import { calibrateInput } from "./calibrate";
+import { calibrateInput, calibrateTyping } from "./calibrate";
 import { DeviceChecks, type DeviceProfile, type RunContext } from "./checks";
 import { bootSimulator, chooseSimulator, listSimulators, SafariDriver, SafariTransport, shutdownSimulator, simctlAvailable, type SessionCookie, type Simulator } from "./ios";
 import { diagnoseDevice, diagnosePlan } from "./diagnose";
@@ -88,7 +88,12 @@ Every session starts with an input calibration: a transparent layer over the
 page records what a tap delivers, tried as touch actions, mouse actions,
 WebDriver element click and a click from script; the run uses what works and
 names it in results.md (e.g. "iphone input: touch actions at CSS px"). Checks
-that need a held press or a swipe report MANUAL where only clicks get through.`;
+that need a held press or a swipe report MANUAL where only clicks get through.
+Typing is calibrated next, on a text input and a contenteditable: WebDriver
+send keys, key actions, then insertText from script (marked synthetic), and
+Enter and Tab as key actions or dispatched from script; results.md names what
+each field kind uses ("iphone typing: …"), and every check that types checks
+the text landed, naming the method when it didn't.`;
 
 interface Options {
   url?: string;
@@ -264,7 +269,7 @@ const androidManual = {
   install: "Install app is Chrome's own menu, which Playwright can't press: in Chrome's ⋮ menu tap Install app (or Add to Home screen), open it from the home screen, and check it opens offline (turn on airplane mode).",
 };
 
-/** The input calibration for one session: what it found goes to the terminal and to results.md's header. */
+/** The input and typing calibrations for one session: what they found goes to the terminal and to results.md's header. */
 async function calibrate(transport: Transport, slug: string, environment: string[]) {
   try {
     const calibration = await calibrateInput(transport);
@@ -276,6 +281,17 @@ async function calibrate(transport: Transport, slug: string, environment: string
     const text = error instanceof Error ? error.message.split("\n")[0] : String(error);
     log(`  input calibration failed (${text}); taps stay as they were`);
     environment.push(`${slug} input: calibration failed (${text}); taps stay as touch actions`);
+  }
+  try {
+    const typing = await calibrateTyping(transport);
+    log(`  typing: ${typing.summary}`);
+    for (const line of typing.lines) log(`    ${line}`);
+    environment.push(`${slug} typing: ${typing.summary}`);
+    environment.push(`${slug} typing tried: ${typing.lines.join(" | ")}`);
+  } catch (error) {
+    const text = error instanceof Error ? error.message.split("\n")[0] : String(error);
+    log(`  typing calibration failed (${text}); typing stays as it was`);
+    environment.push(`${slug} typing: calibration failed (${text}); typing stays as it was`);
   }
 }
 
@@ -372,6 +388,10 @@ async function diagnose(options: Options, appUrl: string) {
           results.push(...outcome.results);
           if (outcome.calibration) {
             environment.push(`${slug} input: ${outcome.calibration.summary}`);
+          }
+          if (outcome.typing) {
+            environment.push(`${slug} typing: ${outcome.typing.summary}`);
+            environment.push(`${slug} typing tried: ${outcome.typing.lines.join(" | ")}`);
           }
           report.push(`${slug}: ${outcome.summary.join("; ")}`);
         });

@@ -27,8 +27,39 @@
  *
  * The overlay is removed afterwards. A transport without `useInput` (the
  * Playwright ones) is only measured: nothing about it changes.
+ *
+ * The typing calibration (`calibrateTyping`) follows it, on a panel over the top
+ * of the page with a text input and a contenteditable (the note body is a
+ * ProseMirror contenteditable). For each field kind, the transport's typing
+ * methods (`Transport.typingMethods`, in order; without them, its own `type`)
+ * each type a sample into the field, focused by a tap (or, failing that, the
+ * automation's click or script), and the field is read: the method counts when
+ * the field then holds exactly the sample and an input event fired (what React
+ * and ProseMirror listen to). The first that counts is used for that kind, so a
+ * method can serve inputs and not contenteditables, or the reverse. Then Enter
+ * and Tab (`Transport.keyMethods`; without them, its own `press`) are pressed in
+ * the input: the first method whose keydown reaches the field with that key is
+ * used for both. Every attempt is reported, with the key, beforeinput and input
+ * events it caused and whether they were trusted. A transport without
+ * `useTyping` (the Playwright ones) is only measured.
  */
-import { identity, probe, sleep, unmap, type InputChoice, type InputMethod, type Mapping, type Point, type Transport } from "./transport";
+import {
+  ensureFocus,
+  identity,
+  probe,
+  sleep,
+  unmap,
+  type FieldKind,
+  type InputChoice,
+  type InputMethod,
+  type KeyMethod,
+  type Mapping,
+  type Point,
+  type Transport,
+  type TypingChoice,
+  type TypingMethod,
+} from "./transport";
+import type { Spec } from "./probes";
 
 export interface Calibration {
   /** One line for the terminal and results.md, e.g. "touch actions at CSS px". */
@@ -183,4 +214,116 @@ export async function calibrateInput(t: Transport): Promise<Calibration> {
     const after = await probe(t, "removeInputProbe").catch(() => null);
     if (after && Math.abs(after.scale - 1) > 0.01) lines.push(`the page was left zoomed (visualViewport.scale ${after.scale})`);
   }
+}
+
+export interface TypingCalibration {
+  /** One line for the terminal and results.md, e.g. "key actions for text fields and contenteditables; Enter and Tab by key actions". */
+  summary: string;
+  /** What each method did, per field kind. */
+  lines: string[];
+  choice: TypingChoice;
+}
+
+/** What the calibration types: a capital (Shift), a lower-case letter and a digit. */
+const sample = "Ab1";
+
+const fields: Record<FieldKind, { spec: Spec; label: string; plural: string }> = {
+  input: { spec: { selector: "#__devices-typing-input" }, label: "text input", plural: "text fields" },
+  editable: { spec: { selector: "#__devices-typing-editable" }, label: "contenteditable", plural: "contenteditables" },
+};
+
+type TypingRead = Awaited<ReturnType<typeof readTyping>>;
+const readTyping = (t: Transport, kind: FieldKind) => probe(t, "readTypingProbe", kind);
+
+const trustOf = (events: { trusted: boolean }[]) => (events.every((event) => event.trusted) ? "trusted" : events.some((event) => event.trusted) ? "partly trusted" : "untrusted");
+
+/** e.g. `reads "Ab1": keydown A,b,1, beforeinput insertText×3, input×3 (trusted)`. */
+function describeTyping(read: TypingRead, error: string | null, focus: string | null) {
+  const parts: string[] = [];
+  const keydowns = read.events.filter((event) => event.type === "keydown");
+  const inputs = read.events.filter((event) => event.type === "input");
+  const beforeinputs = read.events.filter((event) => event.type === "beforeinput");
+  parts.push(keydowns.length ? `keydown ${keydowns.map((event) => event.key).join(",")}` : "no keydown");
+  const types = [...new Set(beforeinputs.map((event) => event.inputType))].join("/");
+  parts.push(beforeinputs.length ? `beforeinput ${types}×${beforeinputs.length}` : "no beforeinput");
+  parts.push(inputs.length ? `input×${inputs.length}` : "no input event");
+  const trust = read.events.length ? ` (${trustOf(read.events)})` : "";
+  const focused = focus === "tap" ? "" : focus ? `; focused by ${focus}` : "; never focused";
+  return `${error ? `error ${error}; ` : ""}reads ${JSON.stringify(read.value)}: ${parts.join(", ")}${trust}${focused}`;
+}
+
+/** Focuses a calibration field the way the checks focus fields: a tap, then (as ensureFocus does) the automation's click or script. */
+async function focusField(t: Transport, spec: Spec) {
+  const box = await probe(t, "locate", spec);
+  if (box.found) await t.tap({ x: box.cx, y: box.cy }).catch(() => undefined);
+  return ensureFocus(t, spec, 800);
+}
+
+export async function calibrateTyping(t: Transport): Promise<TypingCalibration> {
+  const lines: string[] = [];
+  const methods: TypingMethod[] = t.typingMethods?.() ?? [{ id: "type", label: "keyboard", kind: "keyboard", type: (text, field) => t.type(text, field) }];
+  const keyMethods: KeyMethod[] = t.keyMethods?.() ?? [{ id: "press", label: "keyboard", kind: "keyboard", press: (key) => t.press(key) }];
+  const chosen: Record<FieldKind, TypingMethod | null> = { input: null, editable: null };
+  let keys: KeyMethod | null = null;
+  await probe(t, "armTypingProbe");
+  try {
+    for (const kind of ["input", "editable"] as const) {
+      const { spec, label } = fields[kind];
+      for (const method of methods) {
+        await probe(t, "resetTypingProbe", kind);
+        const focus = await focusField(t, spec);
+        const error = await method.type(sample, spec).then(
+          () => null,
+          (reason: unknown) => message(reason),
+        );
+        await sleep(400);
+        const read = await readTyping(t, kind);
+        const worked = read.value === sample && read.events.some((event) => event.type === "input");
+        lines.push(`${label}: ${method.label}${method.kind === "script" ? " (synthetic: from script, no key events)" : ""}: ${describeTyping(read, error, focus)}`);
+        if (worked) {
+          chosen[kind] = method;
+          break;
+        }
+      }
+    }
+
+    // Enter and Tab, in the text input: the keydown has to reach the field with that key.
+    for (const method of keyMethods) {
+      const outcome: string[] = [];
+      let reached = true;
+      for (const key of ["Enter", "Tab"]) {
+        await probe(t, "resetTypingProbe", "input");
+        const focus = await focusField(t, fields.input.spec);
+        const error = await method.press(key).then(
+          () => null,
+          (reason: unknown) => message(reason),
+        );
+        await sleep(300);
+        const read = await readTyping(t, "input");
+        const down = read.events.find((event) => event.type === "keydown" && event.key === key);
+        if (!down) reached = false;
+        outcome.push(
+          `${key} ${error ? `error ${error}` : down ? `keydown reached the field (${down.trusted ? "trusted" : "untrusted"})` : `no keydown for it (${read.events.length ? read.events.map((event) => `${event.type} ${event.key ?? event.inputType}`).join(", ") : "nothing"})`}${focus === "tap" ? "" : focus ? `, focused by ${focus}` : ", never focused"}`,
+        );
+      }
+      lines.push(`Enter and Tab: ${method.label}${method.kind === "script" ? " (synthetic: dispatched from script; the browser doesn't act on them)" : ""}: ${outcome.join("; ")}`);
+      if (reached) {
+        keys = method;
+        break;
+      }
+    }
+  } finally {
+    await probe(t, "removeTypingProbe").catch(() => null);
+  }
+
+  const choice: TypingChoice = { input: chosen.input?.id ?? null, editable: chosen.editable?.id ?? null, keys: keys?.id ?? null };
+  const name = (method: TypingMethod | KeyMethod | null) => (method ? `${method.label}${method.kind === "script" ? " (synthetic)" : ""}` : null);
+  const input = name(chosen.input);
+  const editable = name(chosen.editable);
+  let text: string;
+  if (input && input === editable) text = `${input} for ${fields.input.plural} and ${fields.editable.plural}`;
+  else text = [input ? `${input} for ${fields.input.plural}` : `nothing typed into ${fields.input.plural}`, editable ? `${editable} for ${fields.editable.plural}` : `nothing typed into ${fields.editable.plural}`].join(", ");
+  const summary = `${text}; ${keys ? `Enter and Tab by ${name(keys)}` : "Enter and Tab reached the field by no method"}`;
+  t.useTyping?.(choice);
+  return { summary, lines, choice };
 }

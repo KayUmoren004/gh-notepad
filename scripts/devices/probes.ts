@@ -838,6 +838,141 @@ export function probeLibrary() {
       return { scale: window.visualViewport?.scale ?? 1, scrollY: round(scrollY) };
     },
 
+    /**
+     * The typing calibration's fields: a text input and a contenteditable (the note
+     * body is one, through ProseMirror) in a panel over the top of the page, each
+     * recording keydown, beforeinput and input with isTrusted. The panel stops those
+     * events there, so the app's own shortcuts never see them.
+     */
+    armTypingProbe() {
+      document.getElementById("__devices-typing-probe")?.remove();
+      const panel = document.createElement("div");
+      panel.id = "__devices-typing-probe";
+      panel.style.cssText =
+        "position:fixed;left:10%;right:10%;top:12%;z-index:2147483647;display:flex;flex-direction:column;gap:12px;padding:12px;background:#222;border-radius:8px";
+      const quiet = (element: HTMLElement) => {
+        // 16 px so iOS doesn't zoom on focus; no autocapitalising or autocorrecting what is typed.
+        element.style.cssText = "font-size:16px;min-height:44px;padding:8px;background:#fff;color:#000;border:1px solid #888";
+        element.setAttribute("autocapitalize", "off");
+        element.setAttribute("autocorrect", "off");
+        element.setAttribute("autocomplete", "off");
+        element.spellcheck = false;
+      };
+      const input = document.createElement("input");
+      input.id = "__devices-typing-input";
+      input.type = "text";
+      input.setAttribute("aria-label", "Typing calibration input");
+      quiet(input);
+      const editable = document.createElement("div");
+      editable.id = "__devices-typing-editable";
+      editable.contentEditable = "true";
+      editable.setAttribute("aria-label", "Typing calibration editor");
+      quiet(editable);
+      type TypingEvent = { type: string; key: string | null; inputType: string | null; trusted: boolean };
+      const events: Record<string, TypingEvent[]> = { input: [], editable: [] };
+      w.__devicesTypingEvents = events;
+      for (const [kind, element] of [
+        ["input", input],
+        ["editable", editable],
+      ] as const) {
+        for (const type of ["keydown", "beforeinput", "input"]) {
+          element.addEventListener(type, (event) => {
+            events[kind].push({
+              type,
+              key: event instanceof KeyboardEvent ? event.key : null,
+              inputType: event instanceof InputEvent ? event.inputType : null,
+              trusted: event.isTrusted,
+            });
+          });
+        }
+      }
+      for (const type of ["keydown", "keypress", "keyup", "beforeinput", "input"]) panel.addEventListener(type, (event) => event.stopPropagation());
+      panel.append(input, editable);
+      document.body.appendChild(panel);
+      return { width: innerWidth, height: innerHeight };
+    },
+
+    /** Empties one of the typing calibration's fields, forgets its events, and takes focus off it. */
+    resetTypingProbe(kind: "input" | "editable") {
+      const input = document.getElementById("__devices-typing-input") as HTMLInputElement | null;
+      const editable = document.getElementById("__devices-typing-editable");
+      if (input) input.value = "";
+      if (editable) editable.textContent = "";
+      const events = w.__devicesTypingEvents as Record<string, unknown[]> | undefined;
+      if (events) events[kind] = [];
+      if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+      return true;
+    },
+
+    /** What one of the typing calibration's fields holds (as is, not normalised), and its events since the last reset. */
+    readTypingProbe(kind: "input" | "editable") {
+      const input = document.getElementById("__devices-typing-input") as HTMLInputElement | null;
+      const editable = document.getElementById("__devices-typing-editable");
+      const events = (w.__devicesTypingEvents as Record<string, { type: string; key: string | null; inputType: string | null; trusted: boolean }[]> | undefined)?.[kind] ?? [];
+      const element = kind === "input" ? input : editable;
+      return {
+        value: kind === "input" ? (input?.value ?? null) : (editable?.textContent ?? null),
+        focused: !!element && document.activeElement === element,
+        events: events.slice(),
+      };
+    },
+
+    removeTypingProbe() {
+      document.getElementById("__devices-typing-probe")?.remove();
+      delete w.__devicesTypingEvents;
+      return true;
+    },
+
+    /** Whether `spec` (or, without one, what has focus) is a contenteditable, as typing treats it, or a text field. */
+    fieldKind(spec: Spec | null): "input" | "editable" {
+      const element = spec ? find(spec) : document.activeElement;
+      return element instanceof HTMLElement && element.isContentEditable ? "editable" : "input";
+    },
+
+    /**
+     * Types from script into what has focus: `execCommand("insertText")`, which edits
+     * as the editor would and fires input (React's onChange and ProseMirror's DOM
+     * observer take it as typing), but no key events and, per the Input Events spec,
+     * no beforeinput. Returns whether the command ran.
+     */
+    insertText(text: string): boolean {
+      const active = document.activeElement;
+      if (!active || active === document.body) return false;
+      return document.execCommand("insertText", false, text);
+    },
+
+    /**
+     * A key from script on what has focus: keydown, then keyup, as untrusted
+     * KeyboardEvents (React's root listener and ProseMirror handle those; the browser
+     * doesn't act on them, so Tab doesn't move focus). Returns whether keydown was cancelled.
+     */
+    dispatchKey(key: string, modifiers: string[]): boolean {
+      const target = document.activeElement ?? document.body;
+      const codes: Record<string, number> = { Enter: 13, Tab: 9, Escape: 27, Backspace: 8, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40 };
+      const keyCode = codes[key] ?? (key.length === 1 ? key.toUpperCase().charCodeAt(0) : 0);
+      const code = codes[key] ? key : key.length === 1 && /[a-z]/i.test(key) ? `Key${key.toUpperCase()}` : key;
+      const make = (type: string) => {
+        const event = new KeyboardEvent(type, {
+          key,
+          code,
+          bubbles: true,
+          cancelable: true,
+          composed: true,
+          metaKey: modifiers.includes("Meta"),
+          ctrlKey: modifiers.includes("Control"),
+          altKey: modifiers.includes("Alt"),
+          shiftKey: modifiers.includes("Shift"),
+        });
+        // Older handlers read keyCode/which, which the constructor can't set.
+        Object.defineProperty(event, "keyCode", { get: () => keyCode });
+        Object.defineProperty(event, "which", { get: () => keyCode });
+        return event;
+      };
+      const proceed = target.dispatchEvent(make("keydown"));
+      target.dispatchEvent(make("keyup"));
+      return !proceed;
+    },
+
     /** The computed styles of a link on the signed-out landing page, loaded without its scripts in a hidden frame. */
     async landingLink(name: string, properties: string[]) {
       const html = await fetch("/", { credentials: "omit" }).then((response) => response.text());
