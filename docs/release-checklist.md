@@ -43,7 +43,7 @@ Keep the existing OAuth App (github.com → Settings → Developer settings → 
 
 ## 4. Smoke test with a real account
 
-Use your own account on a desktop browser, plus a phone and a second GitHub account where noted. `scripts/smoke-test-wizard.sh` walks through this section one check at a time and writes the results to `manual-results/smoke-<time>.md` (copied to the clipboard at the end).
+Use your own account on a desktop browser, plus a phone and a second GitHub account where noted. A script runs this section by itself in Playwright browsers on your Mac (once: `npm ci` and `npx playwright install chromium webkit`). First `npm run smoke:login -- --app <url>` opens a browser where you sign in with GitHub as the owner, then as a second account that isn't on the allow list; it saves both sign-ins under `manual-results/.auth/`. Then `npm run smoke -- --app <url>` runs every check below that can be automated, cleans up what it created, and writes `manual-results/smoke-<time>/results.md` (copied to the clipboard). Install the GitHub CLI and sign in as the owner (`gh auth login`, plus `gh auth refresh -s delete_repo` so the cleanup can delete the test shared notebook). `--redeploy` adds the update prompt check, which redeploys production. `npm run smoke -- --help` lists the options.
 
 - [ ] **Sign in**: the landing page loads signed out; "Sign in with GitHub" shows the consent screen and lands on `/notes`. `my-notes` exists on GitHub and is private.
 - [ ] **Access gate** (second account not on the allow list): it lands on the invite-only screen.

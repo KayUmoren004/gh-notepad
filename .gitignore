@@ -48,5 +48,5 @@ firebase-debug.log
 # Agent worktrees
 .claude/worktrees/
 
-# Results from the manual test wizards (scripts/smoke-test-wizard.sh, scripts/device-test-wizard.sh)
+# Results and saved sign-ins of the manual-test scripts (scripts/smoke/, scripts/devices/)
 /manual-results/
