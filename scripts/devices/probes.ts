@@ -730,6 +730,114 @@ export function probeLibrary() {
       return element.scrollTop;
     },
 
+    /** Whether `spec` (or something inside it) has focus. */
+    isFocused(spec: Spec): boolean {
+      const element = find(spec);
+      const active = document.activeElement;
+      return !!element && !!active && (element === active || element.contains(active));
+    },
+
+    /**
+     * The element itself, for a WebDriver transport: execute-script returns it as a
+     * web element reference (W3C "JSON clone"), which Element Click and Send Keys take.
+     */
+    element(spec: Spec): Element | null {
+      return find(spec);
+    },
+
+    /** The control under a point (the nearest interactive ancestor of what is hit), as a web element reference. */
+    elementAt(x: number, y: number): Element | null {
+      const hit = document.elementFromPoint(x, y);
+      if (!hit) return null;
+      return (
+        hit.closest(
+          'a[href], button, input, textarea, select, label, summary, [role="button"], [role="menuitem"], [role="menuitemradio"], [role="menuitemcheckbox"], [role="option"], [role="tab"], [role="combobox"], [role="switch"], [role="checkbox"], [contenteditable="true"], [tabindex]',
+        ) ?? hit
+      );
+    },
+
+    /** A click from script on the control under a point (focusing it first if it is a field): synthetic, `isTrusted` false. */
+    scriptClickAt(x: number, y: number): string | null {
+      const hit = document.elementFromPoint(x, y);
+      if (!hit) return null;
+      const field = hit.closest('input, textarea, select, [contenteditable="true"]');
+      if (field instanceof HTMLElement) field.focus();
+      const target = hit.closest('a[href], button, [role="button"], [role="menuitem"], [role="option"], [role="tab"], [role="combobox"], label, summary') ?? hit;
+      if (target instanceof HTMLElement) target.click();
+      else target.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, clientX: x, clientY: y }));
+      return describe(target);
+    },
+
+    /** The rendering engine, by features rather than the user agent (Chromium emulating an iPhone sends Safari's). */
+    engine(): "webkit" | "blink" | "gecko" | "unknown" {
+      if ("chrome" in window) return "blink";
+      if (typeof (w as { GestureEvent?: unknown }).GestureEvent === "function") return "webkit";
+      if (CSS.supports("-moz-appearance", "none")) return "gecko";
+      return "unknown";
+    },
+
+    /**
+     * The input calibration's overlay: a transparent layer over the whole viewport, on
+     * top of everything, that records what a tap delivers (type, pointerType, where,
+     * isTrusted, and whether the page got user activation from it). Read and cleared
+     * with `readInputProbe`, taken out with `removeInputProbe`.
+     */
+    armInputProbe() {
+      document.getElementById("__devices-input-probe")?.remove();
+      const overlay = document.createElement("div");
+      overlay.id = "__devices-input-probe";
+      overlay.style.cssText =
+        "position:fixed;left:0;top:0;right:0;bottom:0;z-index:2147483647;background:transparent;cursor:pointer;touch-action:manipulation;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none";
+      const events: { type: string; pointerType: string | null; x: number; y: number; trusted: boolean; activation: boolean | null; at: number }[] = [];
+      w.__devicesInputEvents = events;
+      const activation = () => {
+        const state = (navigator as { userActivation?: { isActive: boolean } }).userActivation;
+        return state ? state.isActive : null;
+      };
+      const record = (event: Event) => {
+        let x = NaN;
+        let y = NaN;
+        if (typeof TouchEvent !== "undefined" && event instanceof TouchEvent) {
+          const touch = event.changedTouches[0] ?? event.touches[0];
+          if (touch) {
+            x = touch.clientX;
+            y = touch.clientY;
+          }
+        } else if (event instanceof MouseEvent) {
+          x = event.clientX;
+          y = event.clientY;
+        }
+        events.push({
+          type: event.type,
+          pointerType: event instanceof PointerEvent ? event.pointerType : null,
+          x: round(x),
+          y: round(y),
+          trusted: event.isTrusted,
+          activation: activation(),
+          at: round(performance.now()),
+        });
+      };
+      for (const type of ["pointerdown", "touchstart", "mousedown", "pointerup", "touchend", "mouseup", "click"]) overlay.addEventListener(type, record, { passive: true });
+      document.body.appendChild(overlay);
+      return { width: innerWidth, height: innerHeight, scale: window.visualViewport?.scale ?? 1 };
+    },
+
+    /**
+     * What the overlay recorded since the last read (and clears it), and whether it is
+     * still :active: a press that went down and never came up leaves it so.
+     */
+    readInputProbe() {
+      const events = (w.__devicesInputEvents as { type: string; pointerType: string | null; x: number; y: number; trusted: boolean; activation: boolean | null; at: number }[] | undefined) ?? [];
+      const overlay = document.getElementById("__devices-input-probe");
+      return { events: events.splice(0, events.length), active: !!overlay && overlay.matches(":active") };
+    },
+
+    removeInputProbe() {
+      document.getElementById("__devices-input-probe")?.remove();
+      delete w.__devicesInputEvents;
+      return { scale: window.visualViewport?.scale ?? 1, scrollY: round(scrollY) };
+    },
+
     /** The computed styles of a link on the signed-out landing page, loaded without its scripts in a hidden frame. */
     async landingLink(name: string, properties: string[]) {
       const html = await fetch("/", { credentials: "omit" }).then((response) => response.text());

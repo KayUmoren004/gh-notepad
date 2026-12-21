@@ -15,13 +15,52 @@
  *   - Reduced motion: written to the simulator's accessibility defaults, then
  *     Safari is restarted; the checks confirm it with matchMedia.
  *   - Offline: no way to cut only the simulator's network: MANUAL.
+ *
+ * Touch input. What WebKit's own source says (github.com/WebKit/WebKit, main,
+ * read 2026-12-21; Apple's safaridriver itself is closed, so this is the engine
+ * side it drives through the Automation protocol, Automation.json):
+ *   - Source/WTF/wtf/PlatformEnableCocoa.h: ENABLE_WEBDRIVER_TOUCH_INTERACTIONS
+ *     only on PLATFORM(IOS_FAMILY), ENABLE_WEBDRIVER_MOUSE_INTERACTIONS and
+ *     _WHEEL_ only on PLATFORM(MAC).
+ *   - Source/WebKit/UIProcess/Automation/WebAutomationSession.cpp
+ *     (performInteractionSequence): "iOS does not support mouse input sources":
+ *     mouse and pen sources are aliased to touch. performMouseInteraction, which
+ *     the open-source WebDriver's Element Click uses (Source/WebDriver/Session.cpp
+ *     elementClick → performMouseInteraction SingleClick), fails NotImplemented
+ *     without mouse interactions, so whether Element Click works on iOS is up to
+ *     Apple's closed safaridriver: the calibration finds out.
+ *   - SimulatedInputDispatcher.cpp: a touch source's pointerMove/Down/Up become
+ *     TouchInteraction MoveTo/TouchDown/LiftUp at "locationInViewport", plus the
+ *     viewport origin; a move to where the source already is is dropped.
+ *   - ios/WebAutomationSessionIOS.mm platformSimulateTouchInteraction:
+ *     syncRootViewToScreen, then _WKTouchEventGenerator (IOHID digitizer events
+ *     sent to the window) touchDown/liftUp/moveToPoint.
+ *   - API/Cocoa/_WKTouchEventGenerator.mm _updateTouchPoints: a move while no
+ *     finger is down sends HandEventTouched, i.e. it puts the finger down. So the
+ *     W3C tap (pointerMove, pointerDown, pause, pointerUp) on a fresh source goes
+ *     down twice before it lifts, which UIKit may take for a cancelled touch. The
+ *     calibration therefore also tries "move, up" (the move puts the finger down,
+ *     the up lifts it), and each action sequence uses a new pointer id and is
+ *     released after, so no state carries over between taps.
+ * The owner's first run (iPhone 17 Pro Max, iOS 26.5) fits that: after a tap on
+ * "New note" or "Search" the row was drawn pressed (the `pressable` scale held)
+ * and nothing else happened: down delivered where intended, release never.
+ * The input calibration (calibrate.ts) tries, in order: touch actions (move,
+ * down, up), touch actions (move, up), with a 1 px move before the up, with a
+ * pause after the up, with the up left to Release Actions, mouse actions,
+ * WebDriver Element Click on the control under the point, and a click from
+ * script; it reports each tap's down, up, click and :active separately, keeps
+ * the first that makes a click (with a coordinate mapping if the events land
+ * elsewhere), and the first pointer method that goes down and comes up for
+ * holds and swipes.
  */
 import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { writeFileSync } from "node:fs";
 import { promisify } from "node:util";
 import { interpolate } from "./playwright-transport";
-import { sleep, type Point, type Transport } from "./transport";
-import { keys, WebDriverError, WebDriverSession, type Action } from "./webdriver";
+import { probeScript, type Spec } from "./probes";
+import { identity, sleep, type InputChoice, type InputMethod, type Mapping, type Point, type Transport } from "./transport";
+import { elementIdOf, keys, WebDriverError, WebDriverSession, type Action } from "./webdriver";
 
 const run = promisify(execFile);
 
@@ -137,6 +176,32 @@ export interface SessionCookie {
   sameSite: "Strict" | "Lax" | "None";
 }
 
+/** How a pointer tap or swipe is sent: the W3C sequence, or WebKit-on-iOS's "move puts the finger down". */
+interface PointerInput {
+  pointerType: "touch" | "mouse";
+  /**
+   * move-down-up: the W3C tap. move-up: the move puts the finger down (WebKit on iOS).
+   * nudge: a 1 px move before the up. up-pause: a pause after the up. release: no
+   * pointerUp; Release Actions lifts it (some drivers only dispatch the up there).
+   */
+  sequence: "move-down-up" | "move-up" | "nudge" | "up-pause" | "release";
+  mapping: Mapping;
+}
+
+interface SafariInput {
+  tap: "pointer" | "element-click" | "script-click";
+  pointer: PointerInput | null;
+}
+
+const pointerMethods: Record<string, Omit<PointerInput, "mapping"> & { label: string }> = {
+  touch: { label: "touch actions", pointerType: "touch", sequence: "move-down-up" },
+  "touch-move-up": { label: "touch actions (move, up)", pointerType: "touch", sequence: "move-up" },
+  "touch-nudge": { label: "touch actions (1 px move before up)", pointerType: "touch", sequence: "nudge" },
+  "touch-up-pause": { label: "touch actions (pause after up)", pointerType: "touch", sequence: "up-pause" },
+  "touch-release": { label: "touch actions (up through release actions)", pointerType: "touch", sequence: "release" },
+  mouse: { label: "mouse actions", pointerType: "mouse", sequence: "move-down-up" },
+};
+
 /** A Safari session on one simulator, as a transport. */
 export class SafariTransport implements Transport {
   readonly label: string;
@@ -211,32 +276,136 @@ Promise.resolve().then(function () { return (async function () { ${script} })();
     }
   }
 
-  private finger(actions: Action[]) {
-    return this.s.performActions([{ type: "pointer", id: "finger", parameters: { pointerType: "touch" }, actions }]);
+  /** Until the calibration says otherwise: W3C touch actions at CSS pixels. */
+  private input: SafariInput = { tap: "pointer", pointer: { ...pointerMethods.touch, mapping: identity } };
+  private pointerCount = 0;
+  private readonly fallbacksLogged = new Set<string>();
+
+  get gestures() {
+    return this.input.pointer !== null;
+  }
+
+  inputMethods(): InputMethod[] {
+    return [
+      ...Object.entries(pointerMethods).map(([id, method]) => ({
+        id,
+        label: method.label,
+        kind: "pointer" as const,
+        tap: (point: Point) => this.pointerTap(point, 50, { ...method, mapping: identity }),
+      })),
+      { id: "element-click", label: "element click", kind: "element-click", tap: (point) => this.elementClickAt(point, false) },
+      { id: "script-click", label: "script click", kind: "script-click", tap: (point) => this.scriptClickAt(point) },
+    ];
+  }
+
+  useInput(choice: InputChoice) {
+    const pointer = choice.pointer && pointerMethods[choice.pointer.id] ? { ...pointerMethods[choice.pointer.id], mapping: choice.pointer.mapping } : null;
+    // A pointer method chosen for taps is also the pointer (calibrate.ts).
+    const tap = choice.tap in pointerMethods ? "pointer" : choice.tap === "element-click" ? "element-click" : "script-click";
+    this.input = { tap, pointer };
+  }
+
+  /**
+   * One pointer action sequence, on a fresh pointer id, then Release Actions (W3C:
+   * lifts whatever is still pressed), so a half-delivered press never stays down
+   * and nothing carries over to the next tap.
+   */
+  private async pointer(input: PointerInput, actions: Action[]) {
+    const id = `finger-${++this.pointerCount}`;
+    try {
+      await this.s.performActions([{ type: "pointer", id, parameters: { pointerType: input.pointerType }, actions }]);
+    } finally {
+      const released = this.s.releaseActions();
+      if (input.sequence === "release") await released;
+      else await released.catch(() => undefined);
+    }
+  }
+
+  private send(point: Point, mapping: Mapping) {
+    return {
+      x: Math.max(0, Math.round((point.x - mapping.offsetX) / mapping.scaleX)),
+      y: Math.max(0, Math.round((point.y - mapping.offsetY) / mapping.scaleY)),
+    };
+  }
+
+  private pointerTap(point: Point, holdMs: number, input: PointerInput) {
+    const at = this.send(point, input.mapping);
+    const move = { type: "pointerMove", duration: 0, origin: "viewport", ...at };
+    const down: Action = { type: "pointerDown", button: 0 };
+    const up: Action = { type: "pointerUp", button: 0 };
+    const hold: Action = { type: "pause", duration: holdMs };
+    const sequences: Record<PointerInput["sequence"], Action[]> = {
+      "move-down-up": [move, down, hold, up],
+      "move-up": [move, hold, up],
+      nudge: [move, down, hold, { type: "pointerMove", duration: 16, origin: "viewport", x: at.x + 1, y: at.y }, up],
+      "up-pause": [move, down, hold, up, { type: "pause", duration: 100 }],
+      release: [move, down, hold],
+    };
+    return this.pointer(input, sequences[input.sequence]);
+  }
+
+  /** The web element reference a page script returns, as an id. */
+  private async elementFrom(script: string): Promise<string | null> {
+    return elementIdOf(await this.s.execute(script));
+  }
+
+  private logOnce(key: string, line: string) {
+    if (this.fallbacksLogged.has(key)) return;
+    this.fallbacksLogged.add(key);
+    this.log(line);
+  }
+
+  /** WebDriver Element Click on the control under `point` (it clicks that control's centre); a click from script if the driver refuses. */
+  private async elementClickAt(point: Point, fallBack = true) {
+    const element = await this.elementFrom(probeScript("elementAt", [point.x, point.y]));
+    if (!element) {
+      // Off screen or on nothing: a finger there would do nothing either.
+      this.log(`    nothing under (${Math.round(point.x)},${Math.round(point.y)}) to click`);
+      return;
+    }
+    try {
+      await this.s.click(element);
+    } catch (error) {
+      if (!fallBack || !(error instanceof WebDriverError)) throw error;
+      this.logOnce(`click:${error.error}`, `    element click refused (${error.message.slice(0, 120)}): clicking from script instead`);
+      await this.scriptClickAt(point);
+    }
+  }
+
+  private async scriptClickAt(point: Point) {
+    const clicked = await this.s.execute(probeScript("scriptClickAt", [point.x, point.y]));
+    if (clicked === null) this.log(`    nothing under (${Math.round(point.x)},${Math.round(point.y)}) to click`);
+  }
+
+  async clickElement(spec: Spec) {
+    const element = await this.elementFrom(probeScript("element", [spec]));
+    if (!element) throw new Error("not on the page");
+    await this.s.click(element);
   }
 
   async tap(point: Point, holdMs = 50) {
-    await this.finger([
-      { type: "pointerMove", duration: 0, origin: "viewport", x: Math.round(point.x), y: Math.round(point.y) },
-      { type: "pointerDown", button: 0 },
-      { type: "pause", duration: holdMs },
-      { type: "pointerUp", button: 0 },
-    ]);
+    const { tap, pointer } = this.input;
+    if (pointer && (tap === "pointer" || holdMs > 200)) return this.pointerTap(point, holdMs, pointer);
+    if (tap === "script-click") return this.scriptClickAt(point);
+    return this.elementClickAt(point);
   }
 
   async swipe(points: Point[], durationMs: number) {
-    const path = interpolate(points, Math.max(2, Math.min(30, Math.round(durationMs / 33))));
+    const input = this.input.pointer;
+    if (!input) throw new Error("no pointer input reaches the page on this device (see the input calibration): it can't swipe");
+    const path = interpolate(points, Math.max(2, Math.min(30, Math.round(durationMs / 33)))).map((point) => this.send(point, input.mapping));
     const step = Math.max(1, Math.round(durationMs / (path.length - 1)));
-    await this.finger([
-      { type: "pointerMove", duration: 0, origin: "viewport", x: Math.round(path[0].x), y: Math.round(path[0].y) },
-      { type: "pointerDown", button: 0 },
-      ...path.slice(1).map((point) => ({ type: "pointerMove", duration: step, origin: "viewport", x: Math.round(point.x), y: Math.round(point.y) })),
-      { type: "pointerUp", button: 0 },
+    await this.pointer(input, [
+      { type: "pointerMove", duration: 0, origin: "viewport", ...path[0] },
+      ...(input.sequence === "move-up" ? [] : [{ type: "pointerDown", button: 0 }]),
+      ...path.slice(1).map((point) => ({ type: "pointerMove", duration: step, origin: "viewport", ...point })),
+      ...(input.sequence === "release" ? [] : [{ type: "pointerUp", button: 0 }]),
+      ...(input.sequence === "up-pause" ? [{ type: "pause", duration: 100 }] : []),
     ]);
   }
 
-  async type(text: string) {
-    const element = await this.s.activeElement();
+  async type(text: string, field?: Spec) {
+    const element = (field ? await this.elementFrom(probeScript("element", [field])) : null) ?? (await this.s.activeElement());
     await this.s.sendKeys(element, text.replace(/\n/g, keys.Enter));
   }
 

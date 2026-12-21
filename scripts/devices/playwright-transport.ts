@@ -8,7 +8,8 @@
  * mouse.
  */
 import type { BrowserContext, CDPSession, Page } from "playwright";
-import { sleep, type Point, type Transport } from "./transport";
+import type { Spec } from "./probes";
+import { probe, sleep, type Point, type Transport } from "./transport";
 
 export interface PlaywrightTransportOptions {
   label: string;
@@ -138,7 +139,8 @@ export class PlaywrightTransport implements Transport {
     await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
   }
 
-  async type(text: string) {
+  async type(text: string, field?: Spec) {
+    if (field && !(await probe(this, "isFocused", field))) await probe(this, "focus", field);
     const parts = text.split("\n");
     for (let index = 0; index < parts.length; index++) {
       if (parts[index]) await this.page.keyboard.type(parts[index], { delay: 20 });

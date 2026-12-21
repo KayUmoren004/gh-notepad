@@ -19,6 +19,17 @@ export class WebDriverError extends Error {
 
 export type Action = Record<string, unknown>;
 
+/**
+ * The id in a web element reference, as execute-script returns a DOM element
+ * (W3C "JSON clone": `{ "element-6066-…": id }`; older drivers used `ELEMENT`), or null.
+ */
+export function elementIdOf(value: unknown): string | null {
+  if (!value || typeof value !== "object") return null;
+  const record = value as Record<string, unknown>;
+  const id = record[ELEMENT] ?? record.ELEMENT;
+  return typeof id === "string" ? id : null;
+}
+
 export interface InputSource {
   type: "pointer" | "key" | "none";
   id: string;
