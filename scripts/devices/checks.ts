@@ -84,7 +84,8 @@ interface Data {
   longTitle: string;
   tag: string;
   shareLink: string | null;
-  created: string[];
+  /** The notes made, by the route they opened at: clean-up finds them by that, whatever their title became. */
+  created: { title: string; route: string }[];
 }
 
 const hex = (color: string) => {
@@ -206,15 +207,22 @@ export class DeviceChecks {
 
   // ------------------------------------------------------------------ data
 
+  /** A note from the sidebar, kept for clean-up by its route as soon as it opens (even if typing into it then fails). */
+  private async createNote(title: string, body: string) {
+    try {
+      await this.app.createNote(title, body);
+    } finally {
+      if (this.app.lastCreated) this.data.created.push({ title, route: this.app.lastCreated });
+    }
+  }
+
   private async setup(check: Check) {
     const { noteTitle, longTitle, tag } = this.data;
-    await this.app.createNote(noteTitle, "Checked on a phone by scripts/devices.");
-    this.data.created.push(noteTitle);
+    await this.createNote(noteTitle, "Checked on a phone by scripts/devices.");
     check.ok(`created "${noteTitle}"`);
     await this.app.addTag(tag);
     check.ok(`tagged it ${tag}`);
-    await this.app.createNote(longTitle, "");
-    this.data.created.push(longTitle);
+    await this.createNote(longTitle, "");
     const lines = Array.from({ length: 80 }, (_, index) => `Line ${index + 1} of a long note, long enough to scroll past the keyboard.`);
     await probe(this.t, "pasteText", bodyField, lines.join("\n"));
     const text = await probe(this.t, "value", bodyField);
@@ -229,23 +237,23 @@ export class DeviceChecks {
 
   private async cleanup(check: Check) {
     const { noteTitle, created } = this.data;
-    if (this.data.shareLink) {
-      await this.app.openNote(noteTitle);
+    const testNote = created.find((note) => note.title === noteTitle);
+    if (this.data.shareLink && testNote) {
+      await this.app.openNoteAt(testNote.route);
       check.expect(await this.app.stopSharing(), "stopped sharing the test note");
       const status = await this.t
         .execute(`return fetch(${JSON.stringify(this.data.shareLink)}, { credentials: "omit", cache: "no-store" }).then((r) => r.status);`)
         .catch(() => null);
       check.expect(status === 404 || status === 410, `the share link now answers ${status ?? "nothing"}`);
     }
-    for (const title of created) {
+    for (const { title, route } of created) {
       try {
-        await this.app.openNote(title);
-        await this.app.deleteOpenNote(title === noteTitle ? () => this.measureToast() : undefined);
-        check.ok(`"${title}" moved to the Trash`);
-        await sleep(1500);
-        check.expect(await this.app.deleteForever(title), `"${title}" deleted from the Trash for good`);
+        const removed = await this.app.removeNote(route, title === noteTitle ? () => this.measureToast() : undefined);
+        const named = removed.title === title ? `"${title}"` : `"${title}" (titled "${removed.title}": its title never took)`;
+        check.ok(`${named} moved to the Trash (opened at ${route})`);
+        check.expect(removed.deleted, `${named} deleted from the Trash for good${removed.trashName === removed.title ? "" : ` (as "${removed.trashName}" there)`}`);
       } catch (error) {
-        check.fail(`couldn't remove "${title}": ${message(error)}; delete it by hand`);
+        check.fail(`couldn't remove "${title}" (${route}): ${message(error)}; delete it by hand`);
       }
     }
     // The deletions sync in the background; give them a moment before the browser closes.

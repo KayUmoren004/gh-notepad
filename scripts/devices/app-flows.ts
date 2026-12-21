@@ -26,6 +26,12 @@ export const treeRowOf = (title: string): Spec => ({ role: "button", name: title
 export const rowActionsOf = (title: string): Spec => ({ role: "button", name: "Actions", within: { selector: "[data-tree-row]", hasText: title } });
 
 export class App {
+  /**
+   * The route (`/notes/<id>`) of the note the last `createNote` opened, set as soon as
+   * it opens: even when typing its title failed, clean-up can find it by that.
+   */
+  lastCreated: string | null = null;
+
   constructor(
     readonly t: Transport,
     readonly appUrl: string,
@@ -94,7 +100,10 @@ export class App {
   /** A new note from the sidebar's New note: the title, Enter, then the body. */
   async createNote(title: string, body: string) {
     await this.home();
+    this.lastCreated = null;
     await tapOn(this.t, { role: "button", name: "New note", within: sidebar });
+    const route = await waitFor(() => this.path(), (path) => /^\/notes\/[^/]+$/.test(path ?? ""), 10_000);
+    if (route && /^\/notes\/[^/]+$/.test(route)) this.lastCreated = route;
     const focused = await waitFor(() => probe(this.t, "focused"), (value) => !!value?.element?.includes("Untitled") || !!value?.element?.includes("Title"), 10_000);
     // iOS may open the note but refuse focus to a simulated tap: focus the title through the automation.
     if (!focused?.element && !(await waitForSpec(this.t, titleField, 2000))) throw new Error("The new note didn't open (no title field)");
@@ -172,7 +181,10 @@ export class App {
     if (shown && onToast) await onToast();
   }
 
-  /** Removes a note from the Trash for good. */
+  /**
+   * Removes a note from the Trash for good, by its name there. Refuses (throws) when
+   * more than one thing in the Trash has that name: it can't tell which is which.
+   */
   async deleteForever(title: string) {
     await this.home();
     await tapOn(this.t, { role: "button", name: "Trash", within: sidebar });
@@ -180,10 +192,44 @@ export class App {
     if (!(await waitForSpec(this.t, trash, 10_000))) throw new Error("The Trash didn't open");
     const button: Spec = { role: "button", name: `Delete ${title} forever` };
     if (!(await waitForSpec(this.t, button, 10_000))) return false;
+    const matches = await probe(this.t, "count", button);
+    if (matches !== 1) throw new Error(`${matches} things in the Trash are named "${title}"; not deleting any of them for good`);
     await tapOn(this.t, button);
     const confirm: Spec = { role: "button", name: "Delete forever", within: { role: "dialog" } };
     await tapOn(this.t, confirm);
     return waitForGone(this.t, button, 10_000);
+  }
+
+  /** Opens a note by its route (`/notes/<id>`), without typing anything; returns its title as the field shows it. */
+  async openNoteAt(route: string) {
+    await this.t.goto(this.url(route));
+    const state = await waitFor(() => this.state(), (value) => value?.signedIn === true, 30_000);
+    if (!state?.signedIn) throw new Error(`Not signed in at ${state?.url ?? "the app"}`);
+    if (!(await waitForSpec(this.t, titleField, 20_000))) throw new Error(`The note at ${route} didn't open (no title field)`);
+    await sleep(500);
+    const title = (await probe(this.t, "value", titleField)) ?? "";
+    await this.t.execute("document.activeElement && document.activeElement.blur && document.activeElement.blur(); return true;");
+    await sleep(400);
+    return title;
+  }
+
+  /**
+   * Removes the note at `route` for good, whatever its title became (a title that
+   * didn't take reads "Untitled"): to the Trash from its More menu, then deleted
+   * from the Trash under the name the Trash gave it, read from the note's route
+   * ("“Untitled 2” is in the Trash."): a name taken in the Trash gets a number, so
+   * the title it had is not enough. Returns the title it had and its Trash name.
+   */
+  async removeNote(route: string, onToast?: () => Promise<void>) {
+    const title = await this.openNoteAt(route);
+    await this.deleteOpenNote(onToast);
+    await sleep(1500);
+    await this.t.goto(this.url(route));
+    const notice: Spec = { selector: "p", hasText: "is in the Trash." };
+    const text = await waitFor(() => probe(this.t, "value", notice), (value) => !!value, 20_000);
+    const name = /^\u201c(.*)\u201d is in the Trash\.$/.exec(text ?? "")?.[1];
+    if (name === undefined) throw new Error(`The note at ${route} didn't show as in the Trash (${JSON.stringify(text)})`);
+    return { title, trashName: name, deleted: await this.deleteForever(name) };
   }
 
   /** Finds a note's row in the tree, scrolling the tree until it renders (the tree only renders rows in view). */

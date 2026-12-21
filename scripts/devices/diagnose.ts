@@ -100,14 +100,23 @@ export async function diagnoseDevice(
   const note = await step("D.3", "New note by a tap, then deleted", async (check) => {
     try {
       await app.createNote(title, "Created by npm run devices -- --diagnose.");
-      check.ok(`created "${title}" from the sidebar's New note, typed its title and body`);
+      check.ok(`created "${title}" from the sidebar's New note, typed its title (by ${typingLabel(t, "input")}), Enter (by ${typingLabel(t, "keys")}) and its body (by ${typingLabel(t, "editable")})`);
     } catch (error) {
-      check.fail(`${message(error)} (if a note was made, it may be left as "Untitled" or "${title}": delete it by hand)`);
+      check.fail(message(error));
+    }
+    // Whether or not typing took, the note the tap made goes, found by the route it opened at.
+    const route = app.lastCreated;
+    if (!route) {
+      check.info("no note opened, so there is nothing to delete");
       return;
     }
-    await app.deleteOpenNote();
-    check.ok("moved it to the Trash from its More menu");
-    check.expect(await app.deleteForever(title), "deleted it from the Trash for good");
+    try {
+      const removed = await app.removeNote(route);
+      check.ok(`moved it to the Trash from its More menu (opened at ${route}, titled "${removed.title}")`);
+      check.expect(removed.deleted, `deleted it from the Trash for good (as "${removed.trashName}" there)`);
+    } catch (error) {
+      check.fail(`couldn't delete the note at ${route}: ${message(error)}; delete it by hand`);
+    }
     // The deletions sync in the background; give them a moment.
     await app.waitSynced(15_000);
   });
