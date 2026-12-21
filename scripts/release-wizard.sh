@@ -314,8 +314,7 @@ step "Homepage URL: $NEXT_PUBLIC_APP_URL"
 step "Authorization callback URL: $NEXT_PUBLIC_APP_URL/api/auth/callback"
 step "Click Update application."
 note "PKCE and scopes need nothing here: the app sends both on every sign-in."
-note "If the app offers expiring user tokens, either setting works; off avoids one rare"
-note "\"Sign in again\" (release checklist, open item B)."
+step "If the app's settings offer expiring user tokens, leave them off (release checklist, open item B)."
 pause "Done? Press Enter"
 
 # ── 5 ─────────────────────────────────────────────────────────────────────
