@@ -83,6 +83,33 @@ describe("fake GitHub: repository topics", () => {
   });
 });
 
+describe("fake GitHub: updating a repository", () => {
+  it("sets a repository's description and answers with the repository", async () => {
+    const github = createFakeGitHub();
+    const owner = apiAs(github, "octo-owner");
+    github.addRepo({ owner: "octo-owner", name: "book-club", description: "Books" });
+
+    const patched = await owner("/repos/octo-owner/Book-Club", { method: "PATCH", body: { description: "Reading" } });
+
+    expect(patched.status).toBe(200);
+    expect(await patched.json()).toMatchObject({ full_name: "octo-owner/book-club", description: "Reading" });
+    expect(await (await owner("/repos/octo-owner/book-club")).json()).toMatchObject({ description: "Reading" });
+  });
+
+  it("lets only an admin change it: 403 for a collaborator, 404 for someone who can't see the repository", async () => {
+    const github = createFakeGitHub();
+    github.addRepo({ owner: "octo-owner", name: "book-club", description: "Books", collaborators: ["octo-friend"] });
+    const friend = apiAs(github, "octo-friend");
+    const stranger = apiAs(github, "octo-stranger");
+
+    const refused = await friend("/repos/octo-owner/book-club", { method: "PATCH", body: { description: "Mine" } });
+    expect(refused.status).toBe(403);
+    expect(await refused.json()).toMatchObject({ message: "Must have admin rights to Repository." });
+    expect((await stranger("/repos/octo-owner/book-club", { method: "PATCH", body: { description: "Mine" } })).status).toBe(404);
+    expect(github.repo("octo-owner", "book-club")).toMatchObject({ description: "Books" });
+  });
+});
+
 describe("fake GitHub: the member's repositories", () => {
   it("lists repositories the member owns or collaborates on, by full name, with topics and permissions", async () => {
     const github = createFakeGitHub();
