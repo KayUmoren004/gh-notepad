@@ -160,7 +160,7 @@ export async function captureSignIn(browser: Browser, appUrl: string, account: A
     } else {
       if (!url.pathname.startsWith("/invite-only")) {
         throw new Error(
-          "The second account got into the app: it must be an account the deployment doesn't let in (not on ALLOWED_GITHUB_USERS, not the owner, no pending invitation). Sign out of it on the app and run this again with another account",
+          "The second account got into the app: it must be an account the deployment doesn't let in (not the owner, not on ALLOWED_GITHUB_USERS, no invitation to one of the owner's notebooks). Nothing was saved for it. Without such an account, leave it out: the owner's sign-in is saved, and `npm run smoke` then skips 4.02 (access gate) and 4.09 (shared notebook); `smoke:login --no-second` signs in the owner only next time",
         );
       }
       login = url.searchParams.get("login") ?? "";

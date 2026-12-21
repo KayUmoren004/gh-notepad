@@ -26,6 +26,8 @@ Save the two sign-ins (a Chromium window opens; you sign in with GitHub, the scr
   npm run smoke:login -- --app https://your-app.example
       first the owner, then your second GitHub account (one NOT on ALLOWED_GITHUB_USERS)
   npm run smoke:login -- --app <url> --account owner|second     redo one of them
+  npm run smoke:login -- --app <url> --no-second                 the owner only, without a second account:
+      4.02 (access gate) and 4.09 (shared notebook) are then skipped
 
 Run every check (headless; about 10–15 minutes):
   npm run smoke -- --app https://your-app.example
@@ -73,7 +75,7 @@ function parse(argv: string[]): Parsed {
 }
 
 const KNOWN: Record<string, string[]> = {
-  login: ["app", "account", "help"],
+  login: ["app", "account", "no-second", "help"],
   run: ["app", "headed", "yes", "redeploy", "vercel-scope", "wait-access", "only", "github-api", "cleanup", "self-test", "skip-build", "without-token", "help"],
 };
 
@@ -114,7 +116,7 @@ async function main(): Promise<number> {
       console.error("✘ --account is owner or second");
       return 2;
     }
-    const accounts: Account[] = account ? [account] : ["owner", "second"];
+    const accounts: Account[] = account ? [account] : flags.has("no-second") ? ["owner"] : ["owner", "second"];
     const browser = await chromium.launch({ headless: false });
     try {
       for (const which of accounts) await captureSignIn(browser, app.replace(/\/$/, ""), which, authDir, personAtBrowser);
