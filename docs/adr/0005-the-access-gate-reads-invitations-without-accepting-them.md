@@ -13,6 +13,7 @@ This deviates from spec #1 and ticket #22, which said "a pending owner invitatio
 
 ## Consequences
 
-- An invitation to a notebook the owner tagged by hand, or whose description they changed, neither lets a pending invitee in nor appears in the app's invitations. The invitee can still accept it on github.com, after which the topic decides as for any accepted invitation.
+- The owner's app repairs descriptions: whenever a member's app lists their notebooks (at every sync's notebook listing, about every five minutes while it is open), every repository they own and administer that carries the notebook topic but not the shared-notebook description gets that description. Their personal notebook and notebooks owned by anyone else are never changed. A description the owner sets by hand on a notebook is therefore replaced. A repair GitHub refuses or can't make is skipped and tried at the next listing, and nothing is sent when every description is already right.
+- The remaining case: an invitation to a notebook tagged by hand, or whose description was changed, sent before the owner next opens the app, neither lets its pending invitee in nor appears in the app's invitations until then. The invitee can still accept it on github.com, after which the topic decides as for any accepted invitation.
 - Taking someone off `ALLOWED_GITHUB_USERS` ends their session at their next request after the redeploy. Cancelling the invitation that let someone in, or removing them from the notebook they joined, ends theirs within an hour.
 - When GitHub can't answer the hourly check, the member is not signed out (the gate fails open); it is asked again five minutes later, not at every request, so a GitHub that is rate limiting or struggling isn't asked more often.

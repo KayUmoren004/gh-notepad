@@ -161,6 +161,21 @@ export const repoRoutes: FakeRoute[] = [
     },
   },
   {
+    // https://docs.github.com/en/rest/repos/repos#update-a-repository: only `description` is modelled.
+    method: "PATCH",
+    path: "/repos/:owner/:repo",
+    handle: async (context) => {
+      const access = accessRepo(context, "read");
+      if ("response" in access) return access.response;
+      const viewer = authenticate(context.state, context.request);
+      if (!isAdmin(viewer, access.repo)) return adminRequired();
+      const body: unknown = await context.request.json().catch(() => null);
+      const fields = body && typeof body === "object" ? (body as Record<string, unknown>) : {};
+      if (typeof fields.description === "string" || fields.description === null) access.repo.description = fields.description;
+      return json(repoJson(context.state, access.repo, context.url.origin, viewer));
+    },
+  },
+  {
     method: "POST",
     path: "/user/repos",
     handle: async ({ request, url, state }) => {

@@ -28,7 +28,10 @@ import { ApiFailure, done, invalid, jsonBody, pathSegments, reply, routeHandler,
  * bodies of the route contract (`lib/remote/contract.ts`, which holds every
  * reply shape below). Only a notebook's owner may invite, list invitations,
  * cancel them or remove collaborators; GitHub enforces that and the routes
- * pass its refusal on as `forbidden`.
+ * pass its refusal on as `forbidden`. Listing notebooks also gives the
+ * member's own shared notebooks the shared-notebook description where it is
+ * missing (the gateway's `listNotebooks`, ADR 0005); a failed repair never
+ * fails the listing.
  *
  *   GET    /api/notebooks                                        → NotebooksResponse
  *   POST   /api/notebooks                   { name }             → 201 NotebookResponse   create a shared notebook
