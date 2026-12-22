@@ -756,6 +756,14 @@ export function probeLibrary() {
       );
     },
 
+    /** A click from script on what `spec` finds: synthetic, `isTrusted` false. For a control a finger can't reach (outside the visible area). */
+    clickSpec(spec: Spec): string | null {
+      const element = find(spec);
+      if (!(element instanceof HTMLElement)) return null;
+      element.click();
+      return describe(element);
+    },
+
     /** A click from script on the control under a point (focusing it first if it is a field): synthetic, `isTrusted` false. */
     scriptClickAt(x: number, y: number): string | null {
       const hit = document.elementFromPoint(x, y);

@@ -159,8 +159,40 @@ export async function tapOn(transport: Transport, spec: Spec, options: { holdMs?
   if (!found?.found) throw new Error(`Not on screen: ${describeSpec(spec)}`);
   const box = await probe(transport, "reveal", spec);
   await sleep(150);
-  await transport.tap({ x: box.cx, y: box.cy }, options.holdMs);
+  const { viewport } = await probe(transport, "state");
+  const visible =
+    box.cx >= viewport.vvOffsetLeft &&
+    box.cx <= viewport.vvOffsetLeft + viewport.vvWidth &&
+    box.cy >= viewport.vvOffsetTop &&
+    box.cy <= viewport.vvOffsetTop + viewport.vvHeight;
+  if (visible) {
+    try {
+      await transport.tap({ x: box.cx, y: box.cy }, options.holdMs);
+      return box;
+    } catch (error) {
+      // Safari refuses a point it counts as off screen ("move target out of bounds"), e.g. under its own toolbar.
+      if (!/out of bounds/i.test(error instanceof Error ? error.message : String(error))) throw error;
+    }
+  }
+  await clickUnreachable(transport, spec);
   return box;
+}
+
+/**
+ * Clicks a control a finger can't reach where it is drawn (outside the visible
+ * area, which a fixed menu or sheet can't be scrolled out of): through the
+ * automation's own element click where it has one, else from script.
+ */
+async function clickUnreachable(transport: Transport, spec: Spec) {
+  if (transport.clickElement) {
+    try {
+      await transport.clickElement(spec);
+      return;
+    } catch {
+      // Falls through to a click from script.
+    }
+  }
+  if ((await probe(transport, "clickSpec", spec)) === null) throw new Error(`Couldn't click ${describeSpec(spec)}: not on the page`);
 }
 
 /**
