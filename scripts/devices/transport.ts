@@ -11,6 +11,7 @@
  * `typingMethods` and `keyMethods`, handed back with `useTyping`.
  */
 import { probeScript, type ProbeLibrary, type ProbeName, type Spec } from "./probes";
+import { SessionLostError } from "./webdriver";
 
 export interface Point {
   x: number;
@@ -112,6 +113,13 @@ export interface Transport {
    * presses, no swipes; the checks that need them report MANUAL. Absent means true.
    */
   readonly gestures?: boolean;
+  /**
+   * False when swipes are off although gestures reach the page (a swipe never
+   * returned earlier and took the session with it); `swipesOff` says why. Absent
+   * means as `gestures`.
+   */
+  readonly swipes?: boolean;
+  readonly swipesOff?: string | null;
   /** The ways this transport can tap, in the order the calibration tries them (absent: its own `tap`). */
   inputMethods?(): InputMethod[];
   /** Uses what the calibration found from now on. */
@@ -134,6 +142,19 @@ export interface Transport {
   close(): Promise<void>;
 }
 
+/**
+ * Keeps a device's browser session working through a run (main.ts, for Safari):
+ * the checks ask it whether the session was lost during a check, and for a new
+ * one, signed in and calibrated as at the start. Transports without one (the
+ * Playwright ones) run the checks as they are.
+ */
+export interface SessionKeeper {
+  /** Why the session is gone or stuck, or null while it works. */
+  lost(): string | null;
+  /** Replaces the session; `after` names what lost it, for the log and the header. Throws if no working session could be made. */
+  recover(after: string): Promise<void>;
+}
+
 export type ProbeResult<K extends ProbeName> = Awaited<ReturnType<ProbeLibrary[K]>>;
 
 export function probe<K extends ProbeName>(transport: Transport, name: K, ...args: Parameters<ProbeLibrary[K]>): Promise<ProbeResult<K>> {
@@ -142,13 +163,21 @@ export function probe<K extends ProbeName>(transport: Transport, name: K, ...arg
 
 export const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
+/** A lost session ends a wait at once: nothing read from it again will answer. */
+function unlessLost<T>(fallback: T) {
+  return (error: unknown) => {
+    if (error instanceof SessionLostError) throw error;
+    return fallback;
+  };
+}
+
 /** Polls `read` until `done` holds or `timeoutMs` passes; returns the last value read. */
 export async function waitFor<T>(read: () => Promise<T>, done: (value: T) => boolean, timeoutMs = 10_000, intervalMs = 250): Promise<T> {
   const until = Date.now() + timeoutMs;
-  let value = await read().catch(() => undefined as T);
+  let value = await read().catch(unlessLost(undefined as T));
   while (!done(value) && Date.now() < until) {
     await sleep(intervalMs);
-    value = await read().catch(() => value);
+    value = await read().catch(unlessLost(value));
   }
   return value;
 }

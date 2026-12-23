@@ -105,7 +105,7 @@ import {
   type TypingInUse,
   type TypingMethod,
 } from "./transport";
-import { elementIdOf, keys, WebDriverError, WebDriverSession, type Action } from "./webdriver";
+import { elementIdOf, keys, SessionLostError, WebDriverError, WebDriverSession, type Action } from "./webdriver";
 
 const run = promisify(execFile);
 
@@ -175,10 +175,11 @@ export async function shutdownSimulator(simulator: Simulator) {
 export class SafariDriver {
   private constructor(
     readonly url: string,
-    private readonly child: ChildProcess,
+    private readonly port: number,
+    private child: ChildProcess,
   ) {}
 
-  static async start(port: number): Promise<SafariDriver> {
+  private static async spawnOn(port: number): Promise<ChildProcess> {
     const child = spawn("/usr/bin/safaridriver", ["-p", String(port)], { stdio: ["ignore", "pipe", "pipe"] });
     const output: string[] = [];
     child.stderr?.on("data", (chunk: Buffer) => output.push(chunk.toString()));
@@ -186,15 +187,28 @@ export class SafariDriver {
     const until = Date.now() + 15_000;
     while (Date.now() < until) {
       if (child.exitCode !== null) throw new Error(`safaridriver exited: ${output.join("").trim() || `code ${child.exitCode}`}`);
-      const ready = await fetch(`${url}/status`).then(
+      const ready = await fetch(`${url}/status`, { signal: AbortSignal.timeout(3000) }).then(
         (response) => response.ok,
         () => false,
       );
-      if (ready) return new SafariDriver(url, child);
+      if (ready) return child;
       await sleep(300);
     }
     child.kill();
     throw new Error("safaridriver didn't start listening");
+  }
+
+  static async start(port: number): Promise<SafariDriver> {
+    return new SafariDriver(`http://127.0.0.1:${port}`, port, await SafariDriver.spawnOn(port));
+  }
+
+  /** Stops safaridriver and starts it again on the same port: the last resort when no new session will start. */
+  async restart() {
+    this.stop();
+    const until = Date.now() + 5000;
+    while (this.child.exitCode === null && this.child.signalCode === null && Date.now() < until) await sleep(100);
+    if (this.child.exitCode === null && this.child.signalCode === null) this.child.kill("SIGKILL");
+    this.child = await SafariDriver.spawnOn(this.port);
   }
 
   stop() {
@@ -268,6 +282,12 @@ export class SafariTransport implements Transport {
   private lastUrl = "about:blank";
   /** Cookies put in each new session (the saved sign-in), when the run uses them. */
   cookies: SessionCookie[] = [];
+  /** WebDriver sessions started on this simulator so far. */
+  sessionsStarted = 0;
+  /** Sessions started to apply Reduce Motion (Safari reads it when it starts). */
+  restartsForReducedMotion = 0;
+  /** Why swipes are off, once one never returned: each such swipe took the session with it. */
+  private swipeHung: string | null = null;
 
   constructor(
     private readonly driver: SafariDriver,
@@ -287,6 +307,7 @@ export class SafariTransport implements Transport {
     };
     try {
       this.session = await WebDriverSession.create(this.driver.url, capabilities);
+      this.sessionsStarted++;
     } catch (error) {
       const text = error instanceof Error ? error.message : String(error);
       throw new Error(`Safari on ${this.simulator.name} wouldn't start under WebDriver (${text}).\n${iosSetupSteps.join("\n")}`);
@@ -295,15 +316,54 @@ export class SafariTransport implements Transport {
   }
 
   private get s(): WebDriverSession {
-    if (!this.session) throw new Error("No Safari session");
+    if (!this.session) throw new SessionLostError("no Safari session");
     return this.session;
   }
 
+  /** Why the session is gone or stuck (a call found out), or null while it works. */
+  get lost(): string | null {
+    return this.session ? this.session.lost : "no Safari session";
+  }
+
+  /**
+   * Ends this session (best effort, bounded), quits Safari on the simulator and
+   * starts a new session, checked with a harmless question: up to three tries,
+   * the last after restarting safaridriver. Signing in again is the caller's
+   * (main.ts), as at the start. Throws if no session answers.
+   */
+  async restart() {
+    const failures: string[] = [];
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      const old = this.session;
+      this.session = null;
+      await old?.delete().catch(() => undefined);
+      await run("xcrun", ["simctl", "terminate", this.simulator.udid, "com.apple.mobilesafari"], { timeout: 20_000 }).catch(() => undefined);
+      await sleep(1500);
+      try {
+        if (attempt === 3) await this.driver.restart();
+        await this.open();
+        if (await this.s.answers(15_000)) return;
+        failures.push("the new session didn't answer");
+      } catch (error) {
+        failures.push(error instanceof Error ? error.message.split("\n")[0] : String(error));
+      }
+    }
+    throw new Error(`no new Safari session would start (${failures.join("; ")})`);
+  }
+
+  /**
+   * Runs `script` in the page. The page side is bounded too: a script still
+   * waiting after 45 s answers with an error (before WebDriver's own 60 s script
+   * timeout and the request's 90 s), so no in-page wait can hold the session.
+   */
   async execute(script: string): Promise<unknown> {
     const wrapper = `var done = arguments[arguments.length - 1];
+var finished = false;
+var finish = function (result) { if (!finished) { finished = true; done(result); } };
+setTimeout(function () { finish({ error: "the page script didn't finish within 45 s" }); }, 45000);
 Promise.resolve().then(function () { return (async function () { ${script} })(); }).then(
-  function (value) { done({ ok: value === undefined ? null : value }); },
-  function (error) { done({ error: String((error && error.stack) || error) }); });`;
+  function (value) { finish({ ok: value === undefined ? null : value }); },
+  function (error) { finish({ error: String((error && error.stack) || error) }); });`;
     const result = (await this.s.executeAsync(wrapper)) as { ok?: unknown; error?: string } | null;
     if (result && typeof result.error === "string") throw new Error(`in the page: ${result.error.split("\n")[0]}`);
     return result?.ok ?? null;
@@ -343,6 +403,16 @@ Promise.resolve().then(function () { return (async function () { ${script} })();
     return this.input.pointer !== null;
   }
 
+  /** False once a swipe never returned (see `swipe`): the checks hand swipes to a person from then on. */
+  get swipes() {
+    return this.gestures && this.swipeHung === null;
+  }
+
+  /** Why swipes are off, for the checks' MANUAL text. */
+  get swipesOff() {
+    return this.swipeHung;
+  }
+
   inputMethods(): InputMethod[] {
     return [
       ...Object.entries(pointerMethods).map(([id, method]) => ({
@@ -368,10 +438,10 @@ Promise.resolve().then(function () { return (async function () { ${script} })();
    * lifts whatever is still pressed), so a half-delivered press never stays down
    * and nothing carries over to the next tap.
    */
-  private async pointer(input: PointerInput, actions: Action[]) {
+  private async pointer(input: PointerInput, actions: Action[], timeoutMs?: number) {
     const id = `finger-${++this.pointerCount}`;
     try {
-      await this.s.performActions([{ type: "pointer", id, parameters: { pointerType: input.pointerType }, actions }]);
+      await this.s.performActions([{ type: "pointer", id, parameters: { pointerType: input.pointerType }, actions }], timeoutMs);
     } finally {
       const released = this.s.releaseActions();
       if (input.sequence === "release") await released;
@@ -453,13 +523,27 @@ Promise.resolve().then(function () { return (async function () { ${script} })();
     if (!input) throw new Error("no pointer input reaches the page on this device (see the input calibration): it can't swipe");
     const path = interpolate(points, Math.max(2, Math.min(30, Math.round(durationMs / 33)))).map((point) => this.send(point, input.mapping));
     const step = Math.max(1, Math.round(durationMs / (path.length - 1)));
-    await this.pointer(input, [
+    // A swipe takes `durationMs`; one with no answer 20 s after that never will (the session is stuck with it).
+    const timeoutMs = durationMs + 20_000;
+    try {
+      await this.swipeActions(input, path, step, timeoutMs);
+    } catch (error) {
+      if (error instanceof SessionLostError && /request timeout/.test(error.reason)) {
+        this.swipeHung = `a ${durationMs} ms swipe sent as touch actions got no answer within ${Math.round(timeoutMs / 1000)} s and Safari's session stopped answering until it was restarted`;
+        this.log(`    swipes are off from now on: ${this.swipeHung}`);
+      }
+      throw error;
+    }
+  }
+
+  private swipeActions(input: PointerInput, path: Point[], step: number, timeoutMs: number) {
+    return this.pointer(input, [
       { type: "pointerMove", duration: 0, origin: "viewport", ...path[0] },
       ...(input.sequence === "move-up" ? [] : [{ type: "pointerDown", button: 0 }]),
       ...path.slice(1).map((point) => ({ type: "pointerMove", duration: step, origin: "viewport", ...point })),
       ...(input.sequence === "release" ? [] : [{ type: "pointerUp", button: 0 }]),
       ...(input.sequence === "up-pause" ? [{ type: "pause", duration: 100 }] : []),
-    ]);
+    ], timeoutMs);
   }
 
   /** Until the typing calibration says otherwise: Element Send Keys for text, key actions for Enter and Tab. */
@@ -566,11 +650,8 @@ Promise.resolve().then(function () { return (async function () { ${script} })();
       (error: unknown) => this.log(`    couldn't write the simulator's Reduce Motion setting (${error instanceof Error ? error.message.split("\n")[0] : String(error)})`),
     );
     // Safari reads it when it starts.
-    await this.session?.delete().catch(() => undefined);
-    this.session = null;
-    await run("xcrun", ["simctl", "terminate", this.simulator.udid, "com.apple.mobilesafari"]).catch(() => undefined);
-    await sleep(1500);
-    await this.open();
+    await this.restart();
+    this.restartsForReducedMotion++;
     if (this.cookies.length > 0) {
       await this.goto(new URL("/invite-only", this.lastUrl).href);
       await this.addCookies(this.cookies);
@@ -579,9 +660,7 @@ Promise.resolve().then(function () { return (async function () { ${script} })();
   }
 
   async close() {
-    await this.session?.delete().catch((error: unknown) => {
-      if (!(error instanceof WebDriverError)) throw error;
-    });
+    await this.session?.delete().catch(() => undefined);
     this.session = null;
   }
 }
