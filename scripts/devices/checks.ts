@@ -274,6 +274,19 @@ export class DeviceChecks {
     }
   }
 
+  /** The tag's chip on the open note. */
+  private get chip(): Spec {
+    return { role: "button", name: `Remove tag ${this.data.tag}`, within: { role: "group", name: "Tags" } };
+  }
+
+  /** What the open note's Tags group holds, for a message: "chips: Remove tag a, Remove tag b (hidden: …)". */
+  private async chipsText() {
+    const chips = await probe(this.t, "tagChips");
+    if (!chips.group) return "no Tags group on the page";
+    if (chips.chips.length === 0) return "the note shows no tags";
+    return `chips: ${chips.chips.map((chip) => `${chip.name || "(unnamed)"}${chip.visible ? "" : ` (not visible: ${chip.why ?? "hidden"})`}`).join(", ")}`;
+  }
+
   /**
    * Before a retry of the test data on a new session: takes down what the lost
    * attempt made (its share link, its notes), so the notes' titles stay unique.
@@ -311,6 +324,14 @@ export class DeviceChecks {
     const synced = await this.app.waitSynced();
     check.expect(synced, synced ? "synced" : "didn't reach Synced within 45 s");
     await this.app.openNote(noteTitle);
+    // The tag went on just before the next note was made (a navigation): the app keeps such an edit.
+    const kept = !!(await waitForSpec(this.t, this.chip, 3000));
+    if (!check.expect(kept, `the tag was still on "${noteTitle}" after making the next note straight after tagging it (${kept ? "chip showing" : await this.chipsText()})`)) {
+      // Put it back, with time to settle, so the checks that measure the chip can.
+      await this.app.addTag(tag);
+      await sleep(2000);
+      check.info(`tagged it ${tag} again for the checks that follow`);
+    }
     await this.app.waitSynced();
     this.data.shareLink = await this.app.createShareLink();
     check.ok(`share link created (${new URL(this.data.shareLink).pathname.replace(/[A-Za-z0-9_-]{8,}$/, "…")})`);
@@ -455,12 +476,14 @@ export class DeviceChecks {
       else check.expect(transparent(style["-webkit-tap-highlight-color"]), `${label}: -webkit-tap-highlight-color ${style["-webkit-tap-highlight-color"]}`);
     }
     await this.app.openNote(this.data.noteTitle);
+    // The chip renders with the note, in its Tags group (on a tablet too): waited for, not read once.
+    await waitForSpec(this.t, this.chip, 5000);
     for (const [label, spec] of [
       ["toolbar button (More)", moreButton],
-      ["chip (tag)", { role: "button", name: `Remove tag ${this.data.tag}` }],
+      ["chip (tag)", this.chip],
     ] as [string, Spec][]) {
       const style = await probe(this.t, "styles", spec, ["-webkit-tap-highlight-color"]);
-      if (!style) check.fail(`${label}: not found`);
+      if (!style) check.fail(`${label}: not found${spec === this.chip ? ` ("Remove tag ${this.data.tag}" in the note's Tags group; ${await this.chipsText()})` : ""}`);
       else check.expect(transparent(style["-webkit-tap-highlight-color"]), `${label}: -webkit-tap-highlight-color ${style["-webkit-tap-highlight-color"]}`);
     }
 

@@ -730,6 +730,19 @@ export function probeLibrary() {
       return element.scrollTop;
     },
 
+    /** The open note's tag chips (the Tags group's buttons), each with whether the probes count it as visible, and why not. */
+    tagChips() {
+      const group = document.querySelector('[role="group"][aria-label="Tags"]');
+      if (!group) return { group: false, chips: [] as { name: string; visible: boolean; why: string | null }[] };
+      const chips = [...group.querySelectorAll("button")].map((button) => {
+        const hiddenBy = button.closest("[inert], [aria-hidden='true']");
+        const box = button.getBoundingClientRect();
+        const why = hiddenBy ? `inside ${describe(hiddenBy)} (${hiddenBy.hasAttribute("inert") ? "inert" : "aria-hidden"})` : box.width <= 0 || box.height <= 0 ? "zero size" : null;
+        return { name: nameOf(button), visible: visible(button), why };
+      });
+      return { group: true, chips };
+    },
+
     /** The box of the nearest ancestor of `spec` that scrolls vertically (the page's if none). */
     scrollerOf(spec: Spec): Box {
       let node = find(spec)?.parentElement ?? null;
