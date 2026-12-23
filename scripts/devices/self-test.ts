@@ -13,8 +13,9 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { chromium, devices, webkit, type Browser, type BrowserType } from "playwright";
-import { calibrateInput, calibrateTyping } from "./calibrate";
+import { calibrateInput, calibrateSwipe, calibrateTyping } from "./calibrate";
 import { DeviceChecks, type DeviceProfile, type RunContext } from "./checks";
+import { openCleanupBrowser } from "./cleanup";
 import { PlaywrightTransport } from "./playwright-transport";
 import type { CheckResult } from "./results";
 import { sleep } from "./transport";
@@ -172,7 +173,10 @@ export async function selfTest(options: SelfTestOptions): Promise<{ results: Che
 
     const engines: { type: BrowserType; name: string }[] = [{ type: chromium, name: "Chromium" }];
     const results: CheckResult[] = [];
-    const environment = [`transport: Playwright ${playwrightVersion(root)} with device emulation (self-test; no simulators)`];
+    const environment = [
+      `transport: Playwright ${playwrightVersion(root)} with device emulation (self-test; no simulators)`,
+      "clean-up: desktop Chromium (Playwright) signed in as each device, as the saved sign-in serves the simulators",
+    ];
     const run: RunContext = { id: options.runId, dir: options.dir, appUrl };
     let webkitBrowser: Browser | null = null;
     try {
@@ -236,12 +240,18 @@ export async function selfTest(options: SelfTestOptions): Promise<{ results: Che
         log(`  input: ${calibration.summary}`);
         environment.push(`${profile.slug} input: ${calibration.summary}`);
         environment.push(`${profile.slug} input tried: ${calibration.lines.join(" | ")}`);
+        // The swipe test, measured only too (no `disableSwipes`).
+        const swipe = await calibrateSwipe(transport);
+        log(`  swipes: ${swipe.summary}`);
+        environment.push(`${profile.slug} swipes: ${swipe.summary}`);
         // Likewise measured only: no `useTyping`, so it keeps typing with Playwright's keyboard.
         const typing = await calibrateTyping(transport);
         log(`  typing: ${typing.summary}`);
         environment.push(`${profile.slug} typing: ${typing.summary}`);
         environment.push(`${profile.slug} typing tried: ${typing.lines.join(" | ")}`);
-        const checks = new DeviceChecks(transport, profile, run, log, options.checks);
+        // 5.99 runs as on the simulators: in desktop Chromium, signed in as this device is (standing in for the saved sign-in).
+        const cleanup = async () => openCleanupBrowser(appUrl, await context.storageState(), "desktop Chromium with the device's sign-in (as the saved sign-in)");
+        const checks = new DeviceChecks(transport, profile, run, log, options.checks, null, cleanup);
         results.push(...(await checks.runAll()));
         await transport.close();
         await context.close();

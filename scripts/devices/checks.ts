@@ -25,6 +25,7 @@ import {
   treeRowButton,
   treeRowOf,
 } from "./app-flows";
+import { removeRunNotes, type CleanupBrowser, type CleanupTarget } from "./cleanup";
 import type { Spec, TapRecord } from "./probes";
 import { Check, type CheckResult } from "./results";
 import { ensureFocus, probe, sleep, tapOn, typeChecked, waitFor, waitForGone, waitForSpec, type SessionKeeper, type Transport } from "./transport";
@@ -142,6 +143,11 @@ export class DeviceChecks {
     readonly only: string[] | null = null,
     /** Replaces a lost browser session (Safari); without one, a lost session fails the checks after it. */
     readonly keeper: SessionKeeper | null = null,
+    /**
+     * Opens the browser 5.99 cleans up in (desktop Chromium with the saved sign-in,
+     * cleanup.ts); without one, or if it won't open, the clean-up runs on the device.
+     */
+    readonly cleanupBrowser: (() => Promise<CleanupBrowser>) | null = null,
   ) {
     this.app = new App(t, run.appUrl);
     const prefix = `Devices ${run.id} ${device.slug}`;
@@ -177,15 +183,48 @@ export class DeviceChecks {
   /** Why the browser session was lost (it awaits a new one before the next check), or null. */
   private lostSession: string | null = null;
 
-  /** A working session for the next check: a new one if the last was lost. Returns why there is none, or null. */
-  private async sessionReady(id: string): Promise<string | null> {
-    if (!this.keeper || !this.lostSession) return null;
+  /**
+   * A working session for the next check: a new one if the last was lost. Returns
+   * why there is none (`unavailable`), and whether a new session was started.
+   */
+  private async sessionReady(id: string): Promise<{ unavailable: string | null; renewed: boolean }> {
+    if (!this.keeper || !this.lostSession) return { unavailable: null, renewed: false };
     try {
       await this.keeper.recover(`during ${this.lostSession}`);
       this.lostSession = null;
-      return null;
+      return { unavailable: null, renewed: true };
     } catch (error) {
-      return `no working Safari session for ${id}: ${message(error)}`;
+      return { unavailable: `no working Safari session for ${id}: ${message(error)}`, renewed: false };
+    }
+  }
+
+  /**
+   * After a new browser session (a recovery, or 5.13's restart for Reduce Motion):
+   * a new session may start with empty site data, so the app has to sync the
+   * notebook again before the test notes exist on the device. Waits, bounded, until
+   * it has: the test note opens by its route and reads Synced (before the test data
+   * exists: until the tree shows a row). Records how long it took; returns whether
+   * the notebook was back.
+   */
+  private async awaitNotebook(check: Check, after: string, timeoutMs = 90_000) {
+    const started = Date.now();
+    const seconds = () => Math.round((Date.now() - started) / 1000);
+    const testNote = this.data.created.find((note) => note.title === this.data.noteTitle);
+    try {
+      if (testNote) {
+        await this.app.openNoteAt(testNote.route, timeoutMs);
+        const synced = await this.app.waitSynced(Math.max(5000, timeoutMs - (Date.now() - started)));
+        check.info(`${after}: ${synced ? `the test note opened and read Synced after ${seconds()} s` : `the test note opened but didn't read Synced within ${seconds()} s`}`);
+        return synced;
+      }
+      await this.app.home();
+      const row = await waitForSpec(this.t, treeRowButton, Math.max(5000, timeoutMs - (Date.now() - started)));
+      check.info(`${after}: ${row ? `the notebook showed in the tree after ${seconds()} s` : `the tree showed no notes within ${seconds()} s`}`);
+      return !!row;
+    } catch (error) {
+      if (this.keeper?.lost()) throw error;
+      check.info(`${after}: the notebook wasn't back within ${seconds()} s (${message(error)})`);
+      return false;
     }
   }
 
@@ -195,26 +234,30 @@ export class DeviceChecks {
    * stuck on a request) is run once more on a new session; lost again, it FAILs
    * with both reasons, and the next check gets a new session all the same.
    */
-  private async check(id: string, title: string, body: (check: Check) => Promise<void>) {
+  private async check(id: string, title: string, body: (check: Check) => Promise<void>, options: { needsDevice?: boolean } = {}) {
+    const needsDevice = options.needsDevice ?? true;
     let check = new Check(id, title, this.device.name);
     if (this.only && !this.only.includes(id) && id !== "5.00" && id !== "5.99") return check;
     this.log(`  ${id} ${title}`);
     let firstLoss: string | null = null;
     for (let attempt = 1; attempt <= 2; attempt++) {
       check = new Check(id, title, this.device.name);
-      const unavailable = await this.sessionReady(id);
-      if (unavailable) {
-        check.fail(unavailable);
-        break;
+      if (needsDevice) {
+        const { unavailable, renewed } = await this.sessionReady(id);
+        if (unavailable) {
+          check.fail(unavailable);
+          break;
+        }
+        if (firstLoss) check.info(`Safari's session was lost during the first attempt (${firstLoss}); this is the retry on a new session`);
+        if (renewed) await this.awaitNotebook(check, "new session").catch(() => undefined);
       }
-      if (firstLoss) check.info(`Safari's session was lost during the first attempt (${firstLoss}); this is the retry on a new session`);
       let failure: unknown = null;
       try {
         await body(check);
       } catch (error) {
         failure = error;
       }
-      const lost = this.keeper?.lost() ?? null;
+      const lost = needsDevice ? (this.keeper?.lost() ?? null) : null;
       if (lost) {
         this.lostSession = `${id} (${lost})`;
         if (attempt === 1) {
@@ -259,7 +302,8 @@ export class DeviceChecks {
     await this.check("5.14", "Tablet with a hardware keyboard", (check) => this.hardwareKeyboard(check));
     await this.check("5.15", "Installed app offline", (check) => this.offline(check));
     await this.check("5.16", "Older phone", (check) => this.olderPhone(check));
-    await this.check("5.99", "Clean up test data", (check) => this.cleanup(check));
+    // Through desktop Chromium where there is one: the device's session needn't work for it.
+    await this.check("5.99", "Clean up test data", (check) => this.cleanup(check), { needsDevice: !this.cleanupBrowser });
     return this.results;
   }
 
@@ -337,29 +381,68 @@ export class DeviceChecks {
     check.ok(`share link created (${new URL(this.data.shareLink).pathname.replace(/[A-Za-z0-9_-]{8,}$/, "…")})`);
   }
 
+  /**
+   * The test data's removal (cleanup.ts): through desktop Chromium with the saved
+   * sign-in where there is one, else on the device. The notes are found by the
+   * routes they opened at, so an owner's note with the same title is never touched.
+   */
   private async cleanup(check: Check) {
-    const { noteTitle, created } = this.data;
-    const testNote = created.find((note) => note.title === noteTitle);
-    if (this.data.shareLink && testNote) {
-      await this.app.openNoteAt(testNote.route);
-      check.expect(await this.app.stopSharing(), "stopped sharing the test note");
-      const status = await this.t
-        .execute(`return fetch(${JSON.stringify(this.data.shareLink)}, { credentials: "omit", cache: "no-store" }).then((r) => r.status);`)
-        .catch(() => null);
-      check.expect(status === 404 || status === 410, `the share link now answers ${status ?? "nothing"}`);
-    }
-    for (const { title, route } of created) {
+    const { noteTitle, created, shareLink } = this.data;
+    const notes = created.map((note) => ({ ...note, shareLink: note.title === noteTitle ? shareLink : null }));
+    let browser: CleanupBrowser | null = null;
+    if (this.cleanupBrowser) {
+      if (notes.length === 0) {
+        check.info("no test notes were made: nothing to remove");
+        return;
+      }
+      // The device's edits go first: one still on its way after the deletions could bring a note back.
+      if (!this.keeper?.lost()) {
+        const pending = await this.deviceSynced();
+        if (pending) check.info(pending);
+      }
       try {
-        const removed = await this.app.removeNote(route, title === noteTitle ? () => this.measureToast() : undefined);
-        const named = removed.title === title ? `"${title}"` : `"${title}" (titled "${removed.title}": its title never took)`;
-        check.ok(`${named} moved to the Trash (opened at ${route})`);
-        check.expect(removed.deleted, `${named} deleted from the Trash for good${removed.trashName === removed.title ? "" : ` (as "${removed.trashName}" there)`}`);
+        browser = await this.cleanupBrowser();
+        check.info(`clean-up in ${browser.label}`);
       } catch (error) {
-        check.fail(`couldn't remove "${title}" (${route}): ${message(error)}; delete it by hand`);
+        check.info(`desktop Chromium didn't open for the clean-up (${message(error)}): cleaning up on the device`);
+        if (this.keeper?.lost()) {
+          const { unavailable } = await this.sessionReady("5.99");
+          if (unavailable) {
+            check.fail(`${unavailable}; delete by hand: ${notes.map((note) => `"${note.title}"`).join(", ")}`);
+            return;
+          }
+        }
+      }
+    } else check.info("clean-up on the device: no saved sign-in for desktop Chromium (npm run devices:login)");
+    try {
+      const target: CleanupTarget = browser ?? {
+        label: this.device.name,
+        app: this.app,
+        publicStatus: async (link) =>
+          (await this.t
+            .execute(`return fetch(${JSON.stringify(link)}, { credentials: "omit", cache: "no-store" }).then((r) => r.status);`)
+            .catch(() => null)) as number | null,
+      };
+      // The Undo toast is measured against the device's insets (5.06): only on the device's own clean-up.
+      await removeRunNotes(target, notes, check, browser ? {} : { toastFor: noteTitle, onToast: () => this.measureToast() });
+      // The deletions sync in the background; give them a moment before the browser closes.
+      await sleep(5000);
+    } finally {
+      await browser?.close().catch(() => undefined);
+    }
+  }
+
+  /** Before the clean-up elsewhere: waits (bounded) until the test notes read Synced on the device. Returns a line when they didn't, or null. */
+  private async deviceSynced() {
+    for (const note of this.data.created) {
+      try {
+        await this.app.openNoteAt(note.route);
+        if (!(await this.app.waitSynced(30_000))) return `"${note.title}" didn't read Synced on the device within 30 s before the clean-up`;
+      } catch (error) {
+        return `couldn't check "${note.title}" is synced on the device before the clean-up (${message(error)})`;
       }
     }
-    // The deletions sync in the background; give them a moment before the browser closes.
-    await sleep(5000);
+    return null;
   }
 
   /** Waits until an element stops moving (a sheet or toast finishing its entrance). */
@@ -696,7 +779,11 @@ export class DeviceChecks {
         await this.shot(check, "share-page");
       } else check.fail("share page didn't show the note");
     } else check.fail("share page: no share link was created");
-    check.info("Undo toast: measured while the test note is deleted at the end (below)");
+    check.info(
+      this.cleanupBrowser
+        ? "Undo toast: measured only when the clean-up deletes the test note on this device (it runs in desktop Chromium unless that won't open)"
+        : "Undo toast: measured while the test note is deleted at the end (below)",
+    );
     check.info(
       "not measured: the Update available notice (it needs a new deployment; e2e/install.spec.ts checks it against emulated insets) and the installed app's own window (see 5.15)",
     );
@@ -974,6 +1061,8 @@ export class DeviceChecks {
     }
     await this.t.setReducedMotion(true);
     try {
+      // Safari restarts for it (ios.ts): a new session, maybe with empty site data.
+      if (this.device.platform === "ios" && this.keeper) await this.awaitNotebook(check, "after the restart for Reduce Motion");
       await this.app.home();
       const state = await this.app.state();
       if (!state.reducedMotion) {
@@ -988,8 +1077,14 @@ export class DeviceChecks {
       );
 
       if (this.device.form === "phone") {
-        // The note push: a fade in place.
-        if (await this.app.findRow(this.data.noteTitle)) {
+        // The note push: a fade in place. A row not there yet may still be syncing: wait, then look once more.
+        let row = await this.app.findRow(this.data.noteTitle);
+        if (!row) {
+          const back = await this.awaitNotebook(check, `the row "${this.data.noteTitle}" wasn't in the tree yet`, 60_000);
+          await this.app.home();
+          row = back ? await this.app.findRow(this.data.noteTitle) : null;
+        }
+        if (row) {
           await probe(this.t, "watchNoteScreen");
           await tapOn(this.t, treeRowOf(this.data.noteTitle));
           await sleep(1400);
@@ -1037,7 +1132,7 @@ export class DeviceChecks {
         }
         // A swiped note fades where it was let go.
         if (!this.swipes) {
-          if (this.gestures) check.info(`swiped note under reduced motion: not tried, ${this.noSwipes}`);
+          if (this.gestures) check.manual(`${this.noSwipes}: with Reduce Motion on, open a note and flick it back from the left edge: it fades where you let go instead of sliding.`);
           return;
         }
         const state2 = await this.app.state();

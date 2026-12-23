@@ -822,14 +822,16 @@ export function probeLibrary() {
      * The input calibration's overlay: a transparent layer over the whole viewport, on
      * top of everything, that records what a tap delivers (type, pointerType, where,
      * isTrusted, and whether the page got user activation from it). Read and cleared
-     * with `readInputProbe`, taken out with `removeInputProbe`.
+     * with `readInputProbe`, taken out with `removeInputProbe`. With `moves` (the swipe
+     * test) it also records pointermove/touchmove and cancels, and takes every touch
+     * itself (touch-action: none), so a drag on it is a drag, not a scroll.
      */
-    armInputProbe() {
+    armInputProbe(moves = false) {
       document.getElementById("__devices-input-probe")?.remove();
       const overlay = document.createElement("div");
       overlay.id = "__devices-input-probe";
       overlay.style.cssText =
-        "position:fixed;left:0;top:0;right:0;bottom:0;z-index:2147483647;background:transparent;cursor:pointer;touch-action:manipulation;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none";
+        `position:fixed;left:0;top:0;right:0;bottom:0;z-index:2147483647;background:transparent;cursor:pointer;touch-action:${moves ? "none" : "manipulation"};-webkit-user-select:none;user-select:none;-webkit-touch-callout:none`;
       const events: { type: string; pointerType: string | null; x: number; y: number; trusted: boolean; activation: boolean | null; at: number }[] = [];
       w.__devicesInputEvents = events;
       const activation = () => {
@@ -859,7 +861,9 @@ export function probeLibrary() {
           at: round(performance.now()),
         });
       };
-      for (const type of ["pointerdown", "touchstart", "mousedown", "pointerup", "touchend", "mouseup", "click"]) overlay.addEventListener(type, record, { passive: true });
+      const types = ["pointerdown", "touchstart", "mousedown", "pointerup", "touchend", "mouseup", "click"];
+      if (moves) types.push("pointermove", "touchmove", "pointercancel", "touchcancel");
+      for (const type of types) overlay.addEventListener(type, record, { passive: true });
       document.body.appendChild(overlay);
       return { width: innerWidth, height: innerHeight, scale: window.visualViewport?.scale ?? 1 };
     },
@@ -1013,6 +1017,34 @@ export function probeLibrary() {
       const proceed = target.dispatchEvent(make("keydown"));
       target.dispatchEvent(make("keyup"));
       return !proceed;
+    },
+
+    /**
+     * Leaves a marker in this origin's site data (localStorage and an IndexedDB
+     * database of its own), for a later session to look for (`siteData`).
+     */
+    async markSiteData(value: string) {
+      localStorage.setItem("__devices-site-data", value);
+      await new Promise<void>((resolve) => {
+        const request = indexedDB.open("__devices-site-data", 1);
+        request.onupgradeneeded = () => request.result.createObjectStore("marker");
+        request.onsuccess = () => {
+          request.result.close();
+          resolve();
+        };
+        request.onerror = () => resolve();
+      });
+      return location.origin;
+    },
+
+    /** Whether the markers `markSiteData` left are still here, and the IndexedDB databases this origin has. */
+    async siteData() {
+      const databases = typeof indexedDB.databases === "function" ? await indexedDB.databases().catch(() => null) : null;
+      return {
+        localStorage: localStorage.getItem("__devices-site-data"),
+        indexedDB: databases ? databases.some((entry) => entry.name === "__devices-site-data") : null,
+        databases: databases ? databases.map((entry) => entry.name ?? "").filter((name) => name !== "__devices-site-data") : null,
+      };
     },
 
     /** The computed styles of a link on the signed-out landing page, loaded without its scripts in a hidden frame. */

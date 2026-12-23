@@ -7,7 +7,7 @@
  */
 import { join } from "node:path";
 import { App, paletteField, sidebar } from "./app-flows";
-import { calibrateInput, calibrateTyping, type Calibration, type TypingCalibration } from "./calibrate";
+import { calibrateInput, calibrateSwipe, calibrateTyping, type Calibration, type TypingCalibration } from "./calibrate";
 import type { Spec } from "./probes";
 import { Check, type CheckResult } from "./results";
 import { ensureFocus, probe, tapOn, typingLabel, waitFor, waitForGone, waitForSpec, type Transport } from "./transport";
@@ -133,5 +133,14 @@ export async function diagnoseDevice(
     });
     summary.push(`⌘K: ${command.status}`);
   }
+
+  // Last: a swipe that hangs (Safari on iOS 26.5) holds the session, and nothing after it would answer.
+  const swipe = await step(`D.${target.form === "tablet" ? 5 : 4}`, "Swipe test", async (check) => {
+    await app.home();
+    const outcome = await calibrateSwipe(t);
+    check.info(`swipes: ${outcome.summary}`);
+    if (!outcome.on) check.manual(`swipes are off: the run hands the swipe parts of 5.08, 5.09, 5.10 and 5.13 to a person (${outcome.summary})`);
+  });
+  summary.push(`swipes: ${swipe.steps[0]?.text.replace(/^swipes: /, "") ?? swipe.status}`);
   return { results, calibration: found, typing: typingFound, summary };
 }
