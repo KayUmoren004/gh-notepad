@@ -95,7 +95,14 @@ Typing is calibrated next, on a text input and a contenteditable: WebDriver
 send keys, key actions, then insertText from script (marked synthetic), and
 Enter and Tab as key actions or dispatched from script; results.md names what
 each field kind uses ("iphone typing: …"), and every check that types checks
-the text landed, naming the method when it didn't.`;
+the text landed, naming the method when it didn't.
+
+When Safari's session is lost (its window goes away, the session is gone, or
+a request gets no answer in time), the run quits it, starts a new one on the
+same simulator, signs it in and calibrates again, and runs the check once
+more; lost twice, the check fails with both reasons and the next check gets a
+new session. results.md says how many sessions each simulator took and why
+("iphone sessions: …").`;
 
 interface Options {
   url?: string;
