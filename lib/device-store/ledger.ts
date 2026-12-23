@@ -6,7 +6,8 @@ import type { SyncLedger } from "./types";
 /**
  * The sync engine's side of the device store (`store.sync`): the records it
  * pushes, with the versions both sides last agreed on, and applying what a
- * pull or a push decided. The UI never calls these.
+ * pull or a push decided. The UI never calls these. None of it is journalled
+ * (`journal.ts`) but dismissing a conflict notice: a lost pull is pulled again.
  */
 export function createSyncLedger(memory: DeviceMemory): SyncLedger {
   const { entries, notebooks, attachments, folders, folderMoves, queues } = memory;
@@ -174,7 +175,8 @@ export function createSyncLedger(memory: DeviceMemory): SyncLedger {
 
     conflicts: memory.conflictViews,
     addConflicts: memory.addConflicts,
-    dismissConflict: (copyId) => memory.dropConflicts([copyId]),
+    // The one change made on this device that comes this way: the member dismissed it.
+    dismissConflict: (copyId) => memory.local(() => memory.dropConflicts([copyId])),
   };
 
   function setHead(notebook: string, head: string) {

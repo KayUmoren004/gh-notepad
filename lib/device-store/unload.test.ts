@@ -333,6 +333,84 @@ describe("an edit made just before Safari navigates away, where even a committed
     await next.close();
   });
 
+  it("journals nothing the sync engine writes: a pull of many notes, its folders and the notebook's head", async () => {
+    const indexedDB = new IDBFactory();
+    const storage = fakeStorage();
+    const store = await openPage(indexedDB, storage);
+    const notebook = store.personalNotebook;
+    store.sync.locate(notebook, { owner: account.login, repo: "my-notes", branch: "main" });
+    const pulled = Array.from({ length: 1_000 }, (_, index) => {
+      const id = `pulled-${index}`;
+      const text = `---\nid: ${id}\n---\nNote ${index}, from the notebook\n`;
+      return { id, base: { path: `Pulled/Note ${index}.md`, text, sha: `sha-${index}` }, device: { path: `Pulled/Note ${index}.md`, text } };
+    });
+    store.sync.applyPull(notebook, "c1", pulled, [{ path: "Pulled", base: "Pulled" }]);
+    await Promise.resolve();
+    expect(keysOf(storage)).toEqual([]);
+    store.sync.applyPull(notebook, "c2", [{ id: "pulled-0", remove: true }]);
+    await store.flush();
+    expect(keysOf(storage)).toEqual([]);
+    expect(store.getState().notes.size).toBe(999);
+  });
+
+  it("keeps an edit's entry through a sync write to the same note, until a write carrying the edit completes", async () => {
+    const indexedDB = new IDBFactory();
+    const storage = fakeStorage();
+    const store = await openPage(indexedDB, storage);
+    const id = store.createNote();
+    store.rename(id, "Garden");
+    await store.flush();
+
+    store.editBody(id, "Raised beds");
+    await Promise.resolve();
+    const entry = keysOf(storage).map((key) => storage.getItem(key));
+    expect(entry).toHaveLength(1);
+    // The push that sends the edit lands before the trailing write: the note is marked synced.
+    const record = store.sync.records(store.personalNotebook).find((candidate) => candidate.id === id)!;
+    store.sync.applyPush(store.personalNotebook, "head-1", [{ id, base: { path: record.path, text: record.text, sha: "sha-1" } }]);
+    await Promise.resolve();
+    expect(keysOf(storage).map((key) => storage.getItem(key))).toEqual(entry);
+    page.tearDown();
+
+    const next = await reopen(page, indexedDB, { storage });
+    expect(next.note(id)).toMatchObject({ title: "Garden", body: "Raised beds" });
+    await next.close();
+  });
+
+  it("drops an edit's entry once a sync write carrying the edit completes", async () => {
+    const indexedDB = new IDBFactory();
+    const storage = fakeStorage();
+    const store = await openPage(indexedDB, storage);
+    const id = store.createNote();
+    store.rename(id, "Garden");
+    store.editBody(id, "Raised beds");
+    await Promise.resolve();
+    expect(keysOf(storage)).toHaveLength(1);
+    const record = store.sync.records(store.personalNotebook).find((candidate) => candidate.id === id)!;
+    store.sync.applyPush(store.personalNotebook, "head-1", [{ id, base: { path: record.path, text: record.text, sha: "sha-1" } }]);
+    await store.flush();
+    expect(keysOf(storage)).toEqual([]);
+  });
+
+  it("comes back when the member dismissed a conflict notice", async () => {
+    const indexedDB = new IDBFactory();
+    const storage = fakeStorage();
+    const store = await openPage(indexedDB, storage);
+    const notebook = store.personalNotebook;
+    const note = store.createNote();
+    const copy = store.createNote();
+    store.sync.addConflicts([{ notebook, noteId: note, copyId: copy, title: "Untitled" }]);
+    await store.flush();
+    expect(store.sync.conflicts()).toHaveLength(1);
+
+    store.sync.dismissConflict(copy);
+    page.tearDown();
+
+    const next = await reopen(page, indexedDB, { storage });
+    expect(next.sync.conflicts()).toEqual([]);
+    await next.close();
+  });
+
   it("falls back to IndexedDB alone when localStorage is full, without bringing back an older journalled version", async () => {
     const indexedDB = new IDBFactory();
     const storage = fakeStorage({ quota: 4_000 });

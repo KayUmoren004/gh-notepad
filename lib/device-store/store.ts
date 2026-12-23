@@ -41,6 +41,28 @@ export function personalNotebookId(login: string): string {
   return notebookId(login, PERSONAL_NOTEBOOK);
 }
 
+/** The operations the UI changes notes, folders and attachments through. */
+type LocalOperation =
+  | "createNote"
+  | "editBody"
+  | "rename"
+  | "setTags"
+  | "setShare"
+  | "moveNote"
+  | "createFolder"
+  | "renameFolder"
+  | "moveFolder"
+  | "trashNote"
+  | "trashFolder"
+  | "restoreNote"
+  | "restoreFolder"
+  | "deleteNoteForever"
+  | "deleteFolderForever"
+  | "emptyTrash"
+  | "addAttachment"
+  | "removeAttachment"
+  | "forgetNotebook";
+
 export async function openDeviceStore(options: DeviceStoreOptions): Promise<DeviceStore> {
   const { account } = options;
   const now = options.now ?? Date.now;
@@ -145,18 +167,8 @@ export async function openDeviceStore(options: DeviceStoreOptions): Promise<Devi
     changed([id], { edit: true });
   }
 
-  return {
-    account,
-    personalNotebook,
-    getState,
-    subscribe,
-    note: (id) => getState().notes.get(id),
-    notebookRef: (id) => {
-      const row = notebooks.get(id);
-      return row?.branch ? { owner: row.owner, repo: row.repo, branch: row.branch } : null;
-    },
-    notebookHead: (id) => notebooks.get(id)?.head ?? null,
-
+  /** The UI's intent-level operations: every change the member makes on this device. */
+  const operations: Pick<DeviceStore, LocalOperation> = {
     createNote: ({ notebook = personalNotebook, folder = "" } = {}) => {
       const id = newId();
       const created = iso();
@@ -317,18 +329,6 @@ export async function openDeviceStore(options: DeviceStoreOptions): Promise<Devi
       return attachmentLink(row.path);
     },
 
-    attachmentSrc: (notebook, path) => {
-      const key = rowKey({ notebook, path });
-      const row = attachments.get(key);
-      if (!row) return null;
-      let url = objectUrls.get(key);
-      if (!url) {
-        url = URL.createObjectURL(row.bytes);
-        objectUrls.set(key, url);
-      }
-      return url;
-    },
-
     removeAttachment: (notebook, path) => {
       const key = rowKey({ notebook, path });
       const row = attachments.get(key);
@@ -378,6 +378,40 @@ export async function openDeviceStore(options: DeviceStoreOptions): Promise<Devi
       publish(keys, 0, { notebooksChanged: true });
       schedule();
     },
+  };
+
+  /** `ops`, each run inside `journal.local`, so the journal keeps what it changes until IndexedDB has it. */
+  function onThisDevice<T extends object>(ops: T): T {
+    return Object.fromEntries(
+      Object.entries(ops).map(([name, operation]) => [name, (...args: unknown[]) => journal.local(() => (operation as (...args: unknown[]) => unknown)(...args))]),
+    ) as T;
+  }
+
+  return {
+    account,
+    personalNotebook,
+    getState,
+    subscribe,
+    note: (id) => getState().notes.get(id),
+    notebookRef: (id) => {
+      const row = notebooks.get(id);
+      return row?.branch ? { owner: row.owner, repo: row.repo, branch: row.branch } : null;
+    },
+    notebookHead: (id) => notebooks.get(id)?.head ?? null,
+    attachmentSrc: (notebook, path) => {
+      const key = rowKey({ notebook, path });
+      const row = attachments.get(key);
+      if (!row) return null;
+      let url = objectUrls.get(key);
+      if (!url) {
+        url = URL.createObjectURL(row.bytes);
+        objectUrls.set(key, url);
+      }
+      return url;
+    },
+
+    // Changes made on this device: journalled until IndexedDB has them.
+    ...onThisDevice(operations),
 
     sync: createSyncLedger(memory),
     versions: createVersionCache(db),

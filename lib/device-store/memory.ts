@@ -268,6 +268,8 @@ export function createDeviceMemory(
     conflicts,
     queues,
     getState: () => state,
+    /** Runs a change made on this device, so the journal keeps it until IndexedDB has it. */
+    local: journal.local,
     conflictViews: () => conflictViews,
     addConflicts,
     dropConflicts,

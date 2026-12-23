@@ -2,13 +2,21 @@ import type { Table } from "dexie";
 import type { NotepadDatabase } from "./database";
 
 /**
- * The journal: every change the store marks for IndexedDB is also kept in
- * localStorage until IndexedDB has it, so an edit the page shows survives a
- * navigation, reload or tab close straight after it whatever the browser does
- * with IndexedDB as the page goes. Safari on iOS loses even a committed
- * transaction the page began in `pagehide`; localStorage writes are synchronous
- * and survive the page in every browser.
+ * The journal: every change made on this device (the UI's intent-level
+ * operations, and dismissing a conflict notice) is also kept in localStorage
+ * until IndexedDB has it, so an edit the page shows survives a navigation,
+ * reload or tab close straight after it whatever the browser does with
+ * IndexedDB as the page goes. Safari on iOS loses even a committed transaction
+ * the page began in `pagehide`; localStorage writes are synchronous and
+ * survive the page in every browser.
  *
+ * - Only marks made inside `local` are journalled. What the sync engine writes
+ *   (pulls, a push's agreed versions, heads, purges) is not: losing it costs
+ *   only another pull, and journalling a first sync of a thousand notes would
+ *   mean a thousand synchronous writes of whole notes, and the quota.
+ * - A sync write to a row with an entry leaves the entry alone: the write
+ *   carries the row as it is, edit included, so the entry goes only once that
+ *   write (or any later one of the row) completes.
  * - A change is journalled before the task that made it ends (a microtask
  *   later, so a burst of changes is one write per row), and at once when the
  *   write-behind flushes, before it takes its rows.
@@ -42,6 +50,8 @@ export type JournalledEntries = ReadonlyArray<readonly [string, string]>;
 
 export interface Journal {
   table: (name: string) => TableJournal;
+  /** Runs `change`, journalling the marks it makes: a change made on this device. */
+  local: <T>(change: () => T) => T;
   /** Journals every change marked so far, at once. */
   write: () => void;
   /** Removes the entries a completed write carried, unless they changed since. */
@@ -56,6 +66,7 @@ export function journalPrefix(accountId: number): string {
 /** A journal that keeps nothing: where localStorage is missing or blocked. */
 const noJournal: Journal = {
   table: () => ({ put: () => {}, remove: () => {}, current: () => [] }),
+  local: (change) => change(),
   write: () => {},
   written: () => {},
 };
@@ -68,8 +79,11 @@ export function createJournal(storage: Storage | undefined, accountId: number): 
   /** What this page last journalled, by storage key. */
   const journalled = new Map<string, string>();
   let queued = false;
+  /** How deep inside `local` this is: marks are journalled only inside. */
+  let localDepth = 0;
 
   function mark(storageKey: string, entry: () => Entry | undefined) {
+    if (localDepth === 0) return;
     pending.set(storageKey, entry);
     if (queued) return;
     queued = true;
@@ -123,6 +137,14 @@ export function createJournal(storage: Storage | undefined, accountId: number): 
             return text === undefined ? [] : [[keyOf(key), text] as const];
           }),
       };
+    },
+    local: (change) => {
+      localDepth++;
+      try {
+        return change();
+      } finally {
+        localDepth--;
+      }
     },
     write,
     written: (entries) => {

@@ -19,8 +19,9 @@ import type { Journal, JournalledEntries, TableJournal } from "./journal";
  * connection directly: Dexie would issue the requests a promise later.
  *
  * Safari on iOS can lose even a committed transaction as the page goes, so
- * every mark is also kept in the journal (`journal.ts`) until a write carrying
- * it completes: `flush` journals what is marked before it takes its rows.
+ * the marks of changes made on this device are also kept in the journal
+ * (`journal.ts`) until a write carrying their rows completes: `flush` journals
+ * what is marked before it takes its rows.
  */
 
 /** A table's marks: rows to write, and rows to delete from IndexedDB. */

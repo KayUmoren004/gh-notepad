@@ -11,14 +11,17 @@
  * - Writes change memory at once and reach IndexedDB in a short trailing
  *   write, flushed straight away when the tab is hidden or the page unloads,
  *   and committed before the flush returns. An edit's durability rests on the
- *   journal, not on that write: before the task that made the change ends,
+ *   journal, not on that write: before the task that made a change on this
+ *   device ends (an intent-level operation, or dismissing a conflict notice),
  *   the changed row is also kept in localStorage (synchronous, and kept
  *   through unload in every browser) until a write carrying it completes, and
  *   opening the store replays what IndexedDB lacks. So an edit the page shows
  *   outlasts a navigation, reload or tab close straight after it even where
  *   the browser drops IndexedDB work as the page goes (Safari on iOS loses
- *   committed transactions begun in `pagehide`). A row localStorage refuses
- *   (full, blocked) and attachments' bytes rest on the IndexedDB write alone.
+ *   committed transactions begun in `pagehide`). What the sync engine writes
+ *   is not journalled (a lost pull is pulled again); a row localStorage
+ *   refuses (full, blocked) and attachments' bytes rest on the IndexedDB
+ *   write alone.
  * - `sync` is the sync engine's side: records with their agreed versions, and
  *   applying pulls and pushes. The UI reads where a notebook is through
  *   `notebookRef` and `notebookHead`, never through `sync`.
