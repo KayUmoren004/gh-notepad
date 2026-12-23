@@ -149,8 +149,9 @@ export class WebDriverSession {
   performActions(actions: InputSource[], timeoutMs = 60_000) {
     return this.call("POST", "/actions", { actions }, timeoutMs);
   }
-  releaseActions() {
-    return this.call("DELETE", "/actions");
+  /** Release Actions, bounded short: on iOS 26.5 it can hang after a touch drag, and the session with it. */
+  releaseActions(timeoutMs = 5000) {
+    return this.call("DELETE", "/actions", undefined, timeoutMs);
   }
   addCookie(cookie: { name: string; value: string; path?: string; domain?: string; secure?: boolean; httpOnly?: boolean; expiry?: number; sameSite?: "Lax" | "Strict" | "None" }) {
     return this.call("POST", "/cookie", { cookie });

@@ -28,6 +28,15 @@
  * The overlay is removed afterwards. A transport without `useInput` (the
  * Playwright ones) is only measured: nothing about it changes.
  *
+ * The swipe test (`calibrateSwipe`) follows it: one short swipe (150 ms, a third of
+ * the width) on the same overlay, recording moves too, with a bounded wait. A swipe
+ * that gets no answer in time (Safari on iOS 26.5: the session is stuck until it is
+ * replaced; the session keeper replaces it once, there), fails, or that the page
+ * doesn't see as a drag (down, moves, up, no cancel, most of the way) turns swipes
+ * off for the run (`Transport.disableSwipes`), so the checks hand their swipe parts
+ * to a person from the start instead of losing sessions on them. A transport
+ * without `disableSwipes` (the Playwright ones) is only measured.
+ *
  * The typing calibration (`calibrateTyping`) follows it, on a panel over the top
  * of the page with a text input and a contenteditable (the note body is a
  * ProseMirror contenteditable). For each field kind, the transport's typing
@@ -216,6 +225,53 @@ export async function calibrateInput(t: Transport): Promise<Calibration> {
   }
 }
 
+export interface SwipeCalibration {
+  /** For the header, e.g. "on (a 150 ms swipe on the test layer: down, 6 moves over 137 px, up)" or "off (…)". */
+  summary: string;
+  on: boolean;
+}
+
+/** The swipe test: one short drag on the overlay, with a bounded wait (see the top of this file). */
+export async function calibrateSwipe(t: Transport, durationMs = 150, timeoutMs = 10_000): Promise<SwipeCalibration> {
+  if (t.gestures === false) return { summary: "off (no pointer input reaches the page: see the input calibration)", on: false };
+  if (t.swipes === false) return { summary: `off (${t.swipesOff ?? "turned off earlier in the run"})`, on: false };
+  const off = (reason: string): SwipeCalibration => {
+    if (!t.disableSwipes) return { summary: `measured only: ${reason}`, on: false };
+    t.disableSwipes(reason);
+    return { summary: `off (${t.swipesOff ?? reason})`, on: false };
+  };
+  const area = await probe(t, "armInputProbe", true);
+  try {
+    const y = Math.round(area.height * 0.5);
+    const from = { x: Math.round(area.width * 0.25), y };
+    const to = { x: Math.round(area.width * 0.6), y };
+    const error = await t.swipe([from, to], durationMs, { timeoutMs }).then(
+      () => null,
+      (reason: unknown) => reason,
+    );
+    // A swipe with no answer has turned swipes off in the transport already (ios.ts), with why.
+    const stillOn = (transport: Transport) => transport.swipes !== false;
+    if (!stillOn(t)) return { summary: `off (${t.swipesOff ?? "the swipe got no answer"})`, on: false };
+    if (error) return off(`a ${durationMs} ms swipe on the test layer failed: ${message(error)}`);
+    await sleep(400);
+    const { events } = await readEvents(t);
+    const has = (...types: string[]) => events.some((event) => types.includes(event.type));
+    const touchMoves = events.filter((event) => event.type === "touchmove");
+    const moves = (touchMoves.length ? touchMoves : events.filter((event) => event.type === "pointermove")).filter((event) => Number.isFinite(event.x));
+    const xs = moves.map((event) => event.x);
+    const travel = xs.length ? Math.round(Math.max(...xs) - Math.min(...xs)) : 0;
+    const down = has("pointerdown", "touchstart", "mousedown");
+    const up = has("pointerup", "touchend", "mouseup");
+    const cancelled = has("pointercancel", "touchcancel");
+    const text = `${down ? "down" : "no down"}, ${moves.length} move${moves.length === 1 ? "" : "s"} over ${travel} px, ${up ? "up" : "no up"}${cancelled ? ", cancelled" : ""}`;
+    const works = down && up && !cancelled && moves.length >= 2 && travel >= (to.x - from.x) * 0.5;
+    if (works) return { summary: `on (a ${durationMs} ms swipe on the test layer: ${text})`, on: true };
+    return off(`a ${durationMs} ms swipe on the test layer answered, but the page saw ${text} (${to.x - from.x} px sent)`);
+  } finally {
+    await probe(t, "removeInputProbe").catch(() => null);
+  }
+}
+
 export interface TypingCalibration {
   /** One line for the terminal and results.md, e.g. "key actions for text fields and contenteditables; Enter and Tab by key actions". */
   summary: string;
@@ -345,6 +401,16 @@ export async function calibrateSession(transport: Transport, slug: string, envir
     const text = error instanceof Error ? error.message.split("\n")[0] : String(error);
     say(`  input calibration failed (${text}); ${stop() ? "a new session follows" : "taps stay as they were"}`);
     environment.push(`${slug} input: calibration failed (${text}); taps stay as touch actions`);
+  }
+  if (stop()) return;
+  try {
+    const swipe = await calibrateSwipe(transport);
+    say(`  swipes: ${swipe.summary}`);
+    environment.push(`${slug} swipes: ${swipe.summary}`);
+  } catch (error) {
+    const text = error instanceof Error ? error.message.split("\n")[0] : String(error);
+    say(`  swipe test failed (${text}); ${stop() ? "a new session follows" : "swipes stay as they were"}`);
+    environment.push(`${slug} swipes: test failed (${text})${transport.swipes === false ? `; off (${transport.swipesOff})` : ""}`);
   }
   if (stop()) return;
   try {

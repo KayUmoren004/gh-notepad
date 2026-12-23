@@ -200,12 +200,16 @@ export class App {
     return waitForGone(this.t, button, 10_000);
   }
 
-  /** Opens a note by its route (`/notes/<id>`), without typing anything; returns its title as the field shows it. */
-  async openNoteAt(route: string) {
+  /**
+   * Opens a note by its route (`/notes/<id>`), without typing anything; returns its
+   * title as the field shows it. `timeoutMs` bounds the wait for it to open (longer
+   * where the notebook may still be syncing onto the device).
+   */
+  async openNoteAt(route: string, timeoutMs = 20_000) {
     await this.t.goto(this.url(route));
     const state = await waitFor(() => this.state(), (value) => value?.signedIn === true, 30_000);
     if (!state?.signedIn) throw new Error(`Not signed in at ${state?.url ?? "the app"}`);
-    if (!(await waitForSpec(this.t, titleField, 20_000))) throw new Error(`The note at ${route} didn't open (no title field)`);
+    if (!(await waitForSpec(this.t, titleField, timeoutMs))) throw new Error(`The note at ${route} didn't open within ${Math.round(timeoutMs / 1000)} s (no title field)`);
     await sleep(500);
     const title = (await probe(this.t, "value", titleField)) ?? "";
     await this.t.execute("document.activeElement && document.activeElement.blur && document.activeElement.blur(); return true;");

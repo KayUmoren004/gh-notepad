@@ -40,8 +40,15 @@
  *     W3C tap (pointerMove, pointerDown, pause, pointerUp) on a fresh source goes
  *     down twice before it lifts, which UIKit may take for a cancelled touch. The
  *     calibration therefore also tries "move, up" (the move puts the finger down,
- *     the up lifts it), and each action sequence uses a new pointer id and is
- *     released after, so no state carries over between taps.
+ *     the up lifts it), and each action sequence uses a new pointer id, so no
+ *     state carries over between taps (Release Actions only after a sequence that
+ *     failed part-way: see `pointer`).
+ * Swipes. The owner's run on iOS 26.5 (iPhone Air, iPad Pro 11-inch M5): a touch
+ * drag sent as actions never answered, nor did Release Actions after one, and the
+ * session stayed stuck until it was replaced. The calibration therefore sends one
+ * short swipe on its overlay with a bounded wait (calibrate.ts `calibrateSwipe`):
+ * if it hangs, the session is replaced once there and swipes are off for the
+ * run, so the checks' swipe parts are MANUAL from the start.
  * The owner's first run (iPhone 17 Pro Max, iOS 26.5) fits that: after a tap on
  * "New note" or "Search" the row was drawn pressed (the `pressable` scale held)
  * and nothing else happened: down delivered where intended, release never.
@@ -286,8 +293,19 @@ export class SafariTransport implements Transport {
   sessionsStarted = 0;
   /** Sessions started to apply Reduce Motion (Safari reads it when it starts). */
   restartsForReducedMotion = 0;
-  /** Why swipes are off, once one never returned: each such swipe took the session with it. */
-  private swipeHung: string | null = null;
+  /**
+   * Why swipes are off: the swipe test in the calibration (calibrate.ts) found a
+   * swipe never answers (on iOS 26.5 it holds the session until it is replaced) or
+   * doesn't reach the page, or a swipe in a check never answered. Kept across sessions.
+   */
+  private swipeOff: string | null = null;
+  /** Why Release Actions is never sent again: once it got no answer (it can hang after a touch drag). */
+  private releaseOff: string | null = null;
+  /** Signs a new session in, as the start of the run did (main.ts sets it); 5.13's restart uses it. */
+  signIn: (() => Promise<unknown>) | null = null;
+  /** The marker left in the first session's site data, and what each new session found of it (`siteDataReport`). */
+  private siteMarker: { origin: string; value: string } | null = null;
+  private readonly siteDataFound: string[] = [];
 
   constructor(
     private readonly driver: SafariDriver,
@@ -342,13 +360,60 @@ export class SafariTransport implements Transport {
       try {
         if (attempt === 3) await this.driver.restart();
         await this.open();
-        if (await this.s.answers(15_000)) return;
+        if (await this.s.answers(15_000)) {
+          await this.readSiteData();
+          return;
+        }
         failures.push("the new session didn't answer");
       } catch (error) {
         failures.push(error instanceof Error ? error.message.split("\n")[0] : String(error));
       }
     }
     throw new Error(`no new Safari session would start (${failures.join("; ")})`);
+  }
+
+  /**
+   * Leaves a marker in the site data of the origin the page is on (the app's: localStorage
+   * and IndexedDB), so a new session can say whether it starts with the old session's data or empty.
+   */
+  async markSiteData() {
+    const value = `session ${this.sessionsStarted}`;
+    const origin = (await this.execute(probeScript("markSiteData", [value]))) as string;
+    this.siteMarker = { origin, value };
+  }
+
+  /** In a new session, on the app's origin before signing in: whether the marker is still there. */
+  private async readSiteData() {
+    if (!this.siteMarker) return;
+    try {
+      await this.goto(new URL("/invite-only", this.siteMarker.origin).href);
+      const found = (await this.execute(probeScript("siteData", []))) as { localStorage: string | null; indexedDB: boolean | null; databases: string[] | null };
+      const kept = [found.localStorage === this.siteMarker.value ? "localStorage" : null, found.indexedDB ? "IndexedDB" : null].filter(Boolean);
+      const gone = [found.localStorage === this.siteMarker.value ? null : "localStorage", found.indexedDB === false ? "IndexedDB" : null].filter(Boolean);
+      const verdict = kept.length === 0 ? "empty" : gone.length === 0 ? "kept" : "partly kept";
+      const detail = [
+        kept.length ? `${kept.join(" and ")} marker kept` : null,
+        gone.length ? `${gone.join(" and ")} marker gone` : null,
+        found.indexedDB === null ? "IndexedDB not listable" : null,
+        found.databases ? `${found.databases.length} other IndexedDB database${found.databases.length === 1 ? "" : "s"}` : null,
+      ].filter(Boolean);
+      this.siteDataFound.push(`session ${this.sessionsStarted}: ${verdict} (${detail.join(", ")})`);
+    } catch (error) {
+      this.siteDataFound.push(`session ${this.sessionsStarted}: couldn't read (${error instanceof Error ? error.message.split("\n")[0] : String(error)})`);
+    }
+  }
+
+  /** The header's line on site data in new sessions, or null when no new session was started. */
+  siteDataReport(): string | null {
+    if (!this.siteMarker || this.siteDataFound.length === 0) return null;
+    const empty = this.siteDataFound.every((line) => /: empty \(/.test(line));
+    const kept = this.siteDataFound.every((line) => /: kept \(/.test(line));
+    const verdict = empty
+      ? "new sessions start with empty site data (the app signs in again and syncs the notebook from GitHub)"
+      : kept
+        ? "new sessions keep the first session's site data"
+        : "mixed";
+    return `${verdict}; marker set in ${this.siteMarker.value}; ${this.siteDataFound.join("; ")}`;
   }
 
   /**
@@ -403,14 +468,20 @@ Promise.resolve().then(function () { return (async function () { ${script} })();
     return this.input.pointer !== null;
   }
 
-  /** False once a swipe never returned (see `swipe`): the checks hand swipes to a person from then on. */
+  /** False once swipes are off (see `swipeOff`): the checks hand swipes to a person from then on. */
   get swipes() {
-    return this.gestures && this.swipeHung === null;
+    return this.gestures && this.swipeOff === null;
   }
 
   /** Why swipes are off, for the checks' MANUAL text. */
   get swipesOff() {
-    return this.swipeHung;
+    return this.swipeOff;
+  }
+
+  disableSwipes(reason: string) {
+    if (this.swipeOff) return;
+    this.swipeOff = reason;
+    this.log(`    swipes are off from now on: ${reason}`);
   }
 
   inputMethods(): InputMethod[] {
@@ -434,18 +505,44 @@ Promise.resolve().then(function () { return (async function () { ${script} })();
   }
 
   /**
-   * One pointer action sequence, on a fresh pointer id, then Release Actions (W3C:
-   * lifts whatever is still pressed), so a half-delivered press never stays down
-   * and nothing carries over to the next tap.
+   * One pointer action sequence, on a fresh pointer id, so nothing carries over to
+   * the next. Release Actions (W3C: lifts whatever is still pressed) follows only
+   * when the sequence may have left the finger down: it failed part-way (with an
+   * answer: a sequence with no answer took the session, and there is nothing left
+   * to release), or it is the calibration's "up through release actions". On
+   * iOS 26.5 Release Actions after a touch drag never answered and took the session
+   * with it, so it isn't sent after every tap, it is bounded short, and once it gets
+   * no answer it is never sent again on this simulator.
    */
   private async pointer(input: PointerInput, actions: Action[], timeoutMs?: number) {
     const id = `finger-${++this.pointerCount}`;
+    const needsRelease = input.sequence === "release";
+    let failed = false;
     try {
       await this.s.performActions([{ type: "pointer", id, parameters: { pointerType: input.pointerType }, actions }], timeoutMs);
+    } catch (error) {
+      failed = !(error instanceof SessionLostError);
+      throw error;
     } finally {
-      const released = this.s.releaseActions();
-      if (input.sequence === "release") await released;
-      else await released.catch(() => undefined);
+      if (needsRelease || failed) await this.release(needsRelease && !failed);
+    }
+  }
+
+  /** Release Actions, bounded (webdriver.ts); `required`: its failure is the caller's (the up is sent by it). */
+  private async release(required: boolean) {
+    if (this.releaseOff) {
+      if (required) throw new Error(`Release Actions is off on this simulator (${this.releaseOff})`);
+      return;
+    }
+    if (this.lost) return;
+    try {
+      await this.s.releaseActions();
+    } catch (error) {
+      if (error instanceof SessionLostError && /request timeout/.test(error.reason)) {
+        this.releaseOff = `${error.reason}, and Safari's session stopped answering`;
+        this.log(`    Release Actions is off from now on: ${this.releaseOff}`);
+      }
+      if (required) throw error;
     }
   }
 
@@ -518,20 +615,22 @@ Promise.resolve().then(function () { return (async function () { ${script} })();
     return this.elementClickAt(point);
   }
 
-  async swipe(points: Point[], durationMs: number) {
+  async swipe(points: Point[], durationMs: number, options: { timeoutMs?: number } = {}) {
     const input = this.input.pointer;
     if (!input) throw new Error("no pointer input reaches the page on this device (see the input calibration): it can't swipe");
+    // Never sent once off: on iOS 26.5 a swipe that hangs holds the session until it is replaced.
+    if (this.swipeOff) throw new Error(`swipes are off on this simulator (${this.swipeOff})`);
     const path = interpolate(points, Math.max(2, Math.min(30, Math.round(durationMs / 33)))).map((point) => this.send(point, input.mapping));
     const step = Math.max(1, Math.round(durationMs / (path.length - 1)));
     // A swipe takes `durationMs`; one with no answer 20 s after that never will (the session is stuck with it).
-    const timeoutMs = durationMs + 20_000;
+    const timeoutMs = options.timeoutMs ?? durationMs + 20_000;
     try {
       await this.swipeActions(input, path, step, timeoutMs);
     } catch (error) {
-      if (error instanceof SessionLostError && /request timeout/.test(error.reason)) {
-        this.swipeHung = `a ${durationMs} ms swipe sent as touch actions got no answer within ${Math.round(timeoutMs / 1000)} s and Safari's session stopped answering until it was restarted`;
-        this.log(`    swipes are off from now on: ${this.swipeHung}`);
-      }
+      if (error instanceof SessionLostError && /request timeout/.test(error.reason))
+        this.disableSwipes(`a ${durationMs} ms swipe sent as ${pointerMethods.touch.label} got no answer within ${Math.round(timeoutMs / 1000)} s and Safari's session stopped answering until it was replaced`);
+      else if (error instanceof SessionLostError && /DELETE \/actions/.test(error.reason))
+        this.disableSwipes(`Release Actions after a ${durationMs} ms swipe got no answer and Safari's session stopped answering until it was replaced`);
       throw error;
     }
   }
@@ -650,13 +749,16 @@ Promise.resolve().then(function () { return (async function () { ${script} })();
       (error: unknown) => this.log(`    couldn't write the simulator's Reduce Motion setting (${error instanceof Error ? error.message.split("\n")[0] : String(error)})`),
     );
     // Safari reads it when it starts.
+    const back = this.lastUrl;
     await this.restart();
     this.restartsForReducedMotion++;
-    if (this.cookies.length > 0) {
-      await this.goto(new URL("/invite-only", this.lastUrl).href);
+    // Signed in as the start of the run did (a new session may start with empty site data, cookies included).
+    if (this.signIn) await this.signIn();
+    else if (this.cookies.length > 0) {
+      await this.goto(new URL("/invite-only", back).href);
       await this.addCookies(this.cookies);
     }
-    await this.goto(this.lastUrl);
+    await this.goto(back);
   }
 
   async close() {

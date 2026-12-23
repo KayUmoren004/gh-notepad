@@ -177,15 +177,48 @@ export class DeviceChecks {
   /** Why the browser session was lost (it awaits a new one before the next check), or null. */
   private lostSession: string | null = null;
 
-  /** A working session for the next check: a new one if the last was lost. Returns why there is none, or null. */
-  private async sessionReady(id: string): Promise<string | null> {
-    if (!this.keeper || !this.lostSession) return null;
+  /**
+   * A working session for the next check: a new one if the last was lost. Returns
+   * why there is none (`unavailable`), and whether a new session was started.
+   */
+  private async sessionReady(id: string): Promise<{ unavailable: string | null; renewed: boolean }> {
+    if (!this.keeper || !this.lostSession) return { unavailable: null, renewed: false };
     try {
       await this.keeper.recover(`during ${this.lostSession}`);
       this.lostSession = null;
-      return null;
+      return { unavailable: null, renewed: true };
     } catch (error) {
-      return `no working Safari session for ${id}: ${message(error)}`;
+      return { unavailable: `no working Safari session for ${id}: ${message(error)}`, renewed: false };
+    }
+  }
+
+  /**
+   * After a new browser session (a recovery, or 5.13's restart for Reduce Motion):
+   * a new session may start with empty site data, so the app has to sync the
+   * notebook again before the test notes exist on the device. Waits, bounded, until
+   * it has: the test note opens by its route and reads Synced (before the test data
+   * exists: until the tree shows a row). Records how long it took; returns whether
+   * the notebook was back.
+   */
+  private async awaitNotebook(check: Check, after: string, timeoutMs = 90_000) {
+    const started = Date.now();
+    const seconds = () => Math.round((Date.now() - started) / 1000);
+    const testNote = this.data.created.find((note) => note.title === this.data.noteTitle);
+    try {
+      if (testNote) {
+        await this.app.openNoteAt(testNote.route, timeoutMs);
+        const synced = await this.app.waitSynced(Math.max(5000, timeoutMs - (Date.now() - started)));
+        check.info(`${after}: ${synced ? `the test note opened and read Synced after ${seconds()} s` : `the test note opened but didn't read Synced within ${seconds()} s`}`);
+        return synced;
+      }
+      await this.app.home();
+      const row = await waitForSpec(this.t, treeRowButton, Math.max(5000, timeoutMs - (Date.now() - started)));
+      check.info(`${after}: ${row ? `the notebook showed in the tree after ${seconds()} s` : `the tree showed no notes within ${seconds()} s`}`);
+      return !!row;
+    } catch (error) {
+      if (this.keeper?.lost()) throw error;
+      check.info(`${after}: the notebook wasn't back within ${seconds()} s (${message(error)})`);
+      return false;
     }
   }
 
@@ -195,26 +228,30 @@ export class DeviceChecks {
    * stuck on a request) is run once more on a new session; lost again, it FAILs
    * with both reasons, and the next check gets a new session all the same.
    */
-  private async check(id: string, title: string, body: (check: Check) => Promise<void>) {
+  private async check(id: string, title: string, body: (check: Check) => Promise<void>, options: { needsDevice?: boolean } = {}) {
+    const needsDevice = options.needsDevice ?? true;
     let check = new Check(id, title, this.device.name);
     if (this.only && !this.only.includes(id) && id !== "5.00" && id !== "5.99") return check;
     this.log(`  ${id} ${title}`);
     let firstLoss: string | null = null;
     for (let attempt = 1; attempt <= 2; attempt++) {
       check = new Check(id, title, this.device.name);
-      const unavailable = await this.sessionReady(id);
-      if (unavailable) {
-        check.fail(unavailable);
-        break;
+      if (needsDevice) {
+        const { unavailable, renewed } = await this.sessionReady(id);
+        if (unavailable) {
+          check.fail(unavailable);
+          break;
+        }
+        if (firstLoss) check.info(`Safari's session was lost during the first attempt (${firstLoss}); this is the retry on a new session`);
+        if (renewed) await this.awaitNotebook(check, "new session").catch(() => undefined);
       }
-      if (firstLoss) check.info(`Safari's session was lost during the first attempt (${firstLoss}); this is the retry on a new session`);
       let failure: unknown = null;
       try {
         await body(check);
       } catch (error) {
         failure = error;
       }
-      const lost = this.keeper?.lost() ?? null;
+      const lost = needsDevice ? (this.keeper?.lost() ?? null) : null;
       if (lost) {
         this.lostSession = `${id} (${lost})`;
         if (attempt === 1) {
@@ -974,6 +1011,8 @@ export class DeviceChecks {
     }
     await this.t.setReducedMotion(true);
     try {
+      // Safari restarts for it (ios.ts): a new session, maybe with empty site data.
+      if (this.device.platform === "ios" && this.keeper) await this.awaitNotebook(check, "after the restart for Reduce Motion");
       await this.app.home();
       const state = await this.app.state();
       if (!state.reducedMotion) {
@@ -988,8 +1027,14 @@ export class DeviceChecks {
       );
 
       if (this.device.form === "phone") {
-        // The note push: a fade in place.
-        if (await this.app.findRow(this.data.noteTitle)) {
+        // The note push: a fade in place. A row not there yet may still be syncing: wait, then look once more.
+        let row = await this.app.findRow(this.data.noteTitle);
+        if (!row) {
+          const back = await this.awaitNotebook(check, `the row "${this.data.noteTitle}" wasn't in the tree yet`, 60_000);
+          await this.app.home();
+          row = back ? await this.app.findRow(this.data.noteTitle) : null;
+        }
+        if (row) {
           await probe(this.t, "watchNoteScreen");
           await tapOn(this.t, treeRowOf(this.data.noteTitle));
           await sleep(1400);
@@ -1037,7 +1082,7 @@ export class DeviceChecks {
         }
         // A swiped note fades where it was let go.
         if (!this.swipes) {
-          if (this.gestures) check.info(`swiped note under reduced motion: not tried, ${this.noSwipes}`);
+          if (this.gestures) check.manual(`${this.noSwipes}: with Reduce Motion on, open a note and flick it back from the left edge: it fades where you let go instead of sliding.`);
           return;
         }
         const state2 = await this.app.state();

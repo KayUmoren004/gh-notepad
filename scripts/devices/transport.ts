@@ -97,8 +97,11 @@ export interface Transport {
   reload(): Promise<void>;
   /** A touch: down, hold `holdMs`, up, where a finger would. */
   tap(point: Point, holdMs?: number): Promise<void>;
-  /** A finger dragged through `points` over `durationMs`, then lifted. */
-  swipe(points: Point[], durationMs: number): Promise<void>;
+  /**
+   * A finger dragged through `points` over `durationMs`, then lifted. `timeoutMs`
+   * bounds how long to wait for it to finish, where a transport can hang on one.
+   */
+  swipe(points: Point[], durationMs: number, options?: { timeoutMs?: number }): Promise<void>;
   /**
    * Types as the keyboard would (`\n` presses Enter): into whatever has focus, or
    * into `field` when given (focused first if it isn't).
@@ -120,6 +123,8 @@ export interface Transport {
    */
   readonly swipes?: boolean;
   readonly swipesOff?: string | null;
+  /** Turns swipes off for the rest of the run (the swipe test found they don't work), with why. */
+  disableSwipes?(reason: string): void;
   /** The ways this transport can tap, in the order the calibration tries them (absent: its own `tap`). */
   inputMethods?(): InputMethod[];
   /** Uses what the calibration found from now on. */

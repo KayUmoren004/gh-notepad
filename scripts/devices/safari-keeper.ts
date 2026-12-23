@@ -18,7 +18,7 @@ import type { SessionKeeper } from "./transport";
 
 export class SafariKeeper implements SessionKeeper {
   private readonly recoveries: string[] = [];
-  private calibration: { input: string; typing: string } | null = null;
+  private calibration: { input: string; swipes: string; typing: string } | null = null;
 
   constructor(
     private readonly transport: SafariTransport,
@@ -45,17 +45,24 @@ export class SafariKeeper implements SessionKeeper {
     const lost = this.lost();
     if (lost) return lost;
     const summary = (kind: string) => lines.find((line) => line.startsWith(`${this.slug} ${kind}: `))?.slice(`${this.slug} ${kind}: `.length) ?? "";
-    const found = { input: summary("input"), typing: summary("typing") };
+    const found = { input: summary("input"), swipes: summary("swipes"), typing: summary("typing") };
     if (!this.calibration) this.environment.push(...lines);
     else
-      for (const kind of ["input", "typing"] as const)
+      for (const kind of ["input", "swipes", "typing"] as const)
         if (found[kind] !== this.calibration[kind]) this.environment.push(`${this.slug} ${kind} (session ${this.transport.sessionsStarted}): ${found[kind]}`);
     this.calibration = found;
     return null;
   }
 
-  /** The first session's calibrations; a session lost during them is replaced (and calibrated) here. */
+  /**
+   * The first session's calibrations; a session lost during them is replaced (and
+   * calibrated) here. Before them, a marker goes into the app's site data, so each
+   * new session can report whether it starts with it or empty (`summary`), and the
+   * transport signs a new session in as this does (5.13's restart).
+   */
   async start() {
+    this.transport.signIn = () => this.signIn();
+    await this.transport.markSiteData().catch((error: unknown) => this.log(`    couldn't leave a marker in the site data (${error instanceof Error ? error.message.split("\n")[0] : String(error)})`));
     const lost = await this.calibrate(false);
     if (lost) await this.recover(`during the calibrations (${lost})`);
   }
@@ -91,5 +98,11 @@ export class SafariKeeper implements SessionKeeper {
       ...(this.transport.restartsForReducedMotion ? [`${this.transport.restartsForReducedMotion} started by 5.13 to apply Reduce Motion`] : []),
     ];
     return `${this.slug} sessions: ${this.transport.sessionsStarted}${notes.length ? ` (${notes.join("; ")})` : ""}`;
+  }
+
+  /** The header line on what a new session starts with, e.g. "iphone site data: new sessions start with empty site data …", or null with no new session. */
+  siteData() {
+    const report = this.transport.siteDataReport();
+    return report ? `${this.slug} site data: ${report}` : null;
   }
 }

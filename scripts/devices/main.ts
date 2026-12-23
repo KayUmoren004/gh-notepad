@@ -97,12 +97,20 @@ Enter and Tab as key actions or dispatched from script; results.md names what
 each field kind uses ("iphone typing: …"), and every check that types checks
 the text landed, naming the method when it didn't.
 
+Then one short swipe on that layer, with a bounded wait: on iOS 26.5 a swipe
+sent through safaridriver can hang the session; if it does (or the page
+doesn't see a drag), the session is replaced once there and swipes are off for
+the run, so the swipe parts of 5.08, 5.09, 5.10 and 5.13 are MANUAL from the
+start ("iphone swipes: off (…)" in results.md).
+
 When Safari's session is lost (its window goes away, the session is gone, or
 a request gets no answer in time), the run quits it, starts a new one on the
-same simulator, signs it in and calibrates again, and runs the check once
-more; lost twice, the check fails with both reasons and the next check gets a
-new session. results.md says how many sessions each simulator took and why
-("iphone sessions: …").`;
+same simulator, signs it in and calibrates again, waits for the notebook to
+be back on the device (a new session can start with empty site data), and
+runs the check once more; lost twice, the check fails with both reasons and
+the next check gets a new session. results.md says how many sessions each
+simulator took and why ("iphone sessions: …"), and whether new sessions
+started with the first session's site data ("iphone site data: …").`;
 
 interface Options {
   url?: string;
@@ -454,6 +462,8 @@ async function realRun(options: Options, appUrl: string) {
             results.push(...(await new DeviceChecks(transport, profile, run, log, options.checks ?? null, keeper).runAll()));
           } finally {
             environment.push(keeper.summary());
+            const siteData = keeper.siteData();
+            if (siteData) environment.push(siteData);
           }
         });
       } catch (error) {
