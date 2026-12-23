@@ -730,6 +730,17 @@ export function probeLibrary() {
       return element.scrollTop;
     },
 
+    /** The box of the nearest ancestor of `spec` that scrolls vertically (the page's if none). */
+    scrollerOf(spec: Spec): Box {
+      let node = find(spec)?.parentElement ?? null;
+      while (node && node !== document.body) {
+        const overflow = getComputedStyle(node).overflowY;
+        if ((overflow === "auto" || overflow === "scroll") && node.scrollHeight > node.clientHeight) return boxOf(node);
+        node = node.parentElement;
+      }
+      return boxOf(document.documentElement);
+    },
+
     /** Whether `spec` (or something inside it) has focus. */
     isFocused(spec: Spec): boolean {
       const element = find(spec);

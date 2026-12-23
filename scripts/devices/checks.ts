@@ -153,6 +153,16 @@ export class DeviceChecks {
     return this.t.gestures !== false;
   }
 
+  /** Whether swipes can be sent: gestures reach the page and no swipe has hung the session (ios.ts). */
+  private get swipes() {
+    return this.gestures && this.t.swipes !== false;
+  }
+
+  /** Why a swipe is handed to a person. */
+  private get noSwipes() {
+    return this.gestures ? `swipes are off on this device (${this.t.swipesOff ?? "a swipe never returned"})` : noGestures;
+  }
+
   /** What this device will create and remove, for the confirmation. */
   static plan(run: RunContext, slug: string) {
     const prefix = `Devices ${run.id} ${slug}`;
@@ -728,14 +738,20 @@ export class DeviceChecks {
     check.info(`largest gap while the keyboard came up (sampled for 0.9 s): ${Math.round(worstGap)} px`);
     await this.shot(check, keyboard ? "keyboard" : "no-keyboard");
 
-    if (this.gestures) {
+    if (this.swipes) {
       const state = await this.app.state();
-      const middle = { x: state.viewport.innerWidth / 2, y: state.viewport.vvHeight * 0.6 };
-      await this.t.swipe([middle, { x: middle.x, y: middle.y - 250 }], 350);
+      // The finger goes down in the note's margin, beside the text, not on the focused text itself
+      // (a drag that starts on focused text can be a selection or caret drag rather than a scroll).
+      const scroller = await probe(this.t, "scrollerOf", bodyField);
+      const body = await probe(this.t, "locate", bodyField);
+      const margin = scroller.found && body.found ? scroller.x + scroller.width - (body.x + body.width) : 0;
+      const x = margin >= 12 ? Math.round(body.x + body.width + margin / 2) : state.viewport.innerWidth / 2;
+      const start = { x, y: state.viewport.vvHeight * 0.6 };
+      await this.t.swipe([start, { x, y: start.y - 250 }], 350);
       await sleep(500);
       const scrolled = await probe(this.t, "formatBar");
       check.expect(scrolled.shown && gap(scrolled) <= thresholds.maxBarGapPx, `after scrolling the note: bar ${scrolled.shown ? `bottom ${scrolled.barBottom}, viewport bottom ${scrolled.vvBottom}` : "gone"}`);
-    } else check.manual(`${noGestures}: with the keyboard up in a long note, scroll the note with a finger: the formatting bar stays on the keyboard.`);
+    } else check.manual(`${this.noSwipes}: with the keyboard up in a long note, scroll the note with a finger: the formatting bar stays on the keyboard.`);
 
     await probe(this.t, "caretToEnd", bodyField);
     await typeChecked(this.t, " end", bodyField, "the long note's body");
@@ -758,8 +774,8 @@ export class DeviceChecks {
       check.skip("on a tablet the note sits beside the sidebar: there is no swipe back");
       return;
     }
-    if (!this.gestures) {
-      check.manual(`${noGestures}: in a note, flick from the left edge: it goes back to the notes once (no double back); drag slowly to a quarter of the width and let go: it snaps back.`);
+    if (!this.swipes) {
+      check.manual(`${this.noSwipes}: in a note, flick from the left edge: it goes back to the notes once (no double back); drag slowly to a quarter of the width and let go: it snaps back.`);
       return;
     }
     await this.app.openNote(this.data.noteTitle);
@@ -821,7 +837,7 @@ export class DeviceChecks {
     };
     judge("home", home.scrollers);
 
-    if (this.gestures) {
+    if (this.swipes) {
       await probe(this.t, "mark", "before");
       const nav = await probe(this.t, "locate", notesNav);
       const x = nav.found ? nav.cx : 100;
@@ -842,8 +858,8 @@ export class DeviceChecks {
     const note = await probe(this.t, "overscroll");
     await this.t.execute("scrollTo(0, 0); return scrollY;");
     judge("long note", note.scrollers);
-    if (!this.gestures) {
-      check.manual(`${noGestures}: pull down on the notes list twice, and flick a long note up past its end a few times: the page itself never moves or reloads; only the list and the note bounce.`);
+    if (!this.swipes) {
+      check.manual(`${this.noSwipes}: pull down on the notes list twice, and flick a long note up past its end a few times: the page itself never moves or reloads; only the list and the note bounce.`);
       return;
     }
     const state = await this.app.state();
@@ -997,7 +1013,10 @@ export class DeviceChecks {
           await this.app.dismiss(sheet);
         }
         // A swiped note fades where it was let go.
-        if (!this.gestures) return;
+        if (!this.swipes) {
+          if (this.gestures) check.info(`swiped note under reduced motion: not tried, ${this.noSwipes}`);
+          return;
+        }
         const state2 = await this.app.state();
         const y = Math.round(state2.viewport.innerHeight * 0.55);
         await probe(this.t, "watchNoteScreen");
