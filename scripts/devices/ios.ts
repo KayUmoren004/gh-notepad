@@ -313,6 +313,12 @@ export class SafariTransport implements Transport {
     private readonly log: (line: string) => void,
   ) {
     this.label = `${simulator.name} (iOS ${simulator.os}), Safari`;
+    // On iOS 26.5 a drag inside the app (5.08, 5.10) hung safaridriver, and the Release Actions after it, in
+    // every owner run so far, even when the swipe test on the calibration layer had worked: each cost a lost
+    // session. So swipes are off on iOS unless DEVICES_IOS_SWIPES=1 asks for them; their checks are MANUAL.
+    if (process.env.DEVICES_IOS_SWIPES !== "1") {
+      this.swipeOff = "Safari's driver hangs on a drag inside the app on iOS 26.5 (set DEVICES_IOS_SWIPES=1 to try them anyway)";
+    }
   }
 
   /** Starts Safari under automation on this simulator. */
