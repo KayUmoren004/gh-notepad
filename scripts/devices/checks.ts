@@ -25,6 +25,7 @@ import {
   treeRowButton,
   treeRowOf,
 } from "./app-flows";
+import { removeRunNotes, type CleanupBrowser, type CleanupTarget } from "./cleanup";
 import type { Spec, TapRecord } from "./probes";
 import { Check, type CheckResult } from "./results";
 import { ensureFocus, probe, sleep, tapOn, typeChecked, waitFor, waitForGone, waitForSpec, type SessionKeeper, type Transport } from "./transport";
@@ -142,6 +143,11 @@ export class DeviceChecks {
     readonly only: string[] | null = null,
     /** Replaces a lost browser session (Safari); without one, a lost session fails the checks after it. */
     readonly keeper: SessionKeeper | null = null,
+    /**
+     * Opens the browser 5.99 cleans up in (desktop Chromium with the saved sign-in,
+     * cleanup.ts); without one, or if it won't open, the clean-up runs on the device.
+     */
+    readonly cleanupBrowser: (() => Promise<CleanupBrowser>) | null = null,
   ) {
     this.app = new App(t, run.appUrl);
     const prefix = `Devices ${run.id} ${device.slug}`;
@@ -296,7 +302,8 @@ export class DeviceChecks {
     await this.check("5.14", "Tablet with a hardware keyboard", (check) => this.hardwareKeyboard(check));
     await this.check("5.15", "Installed app offline", (check) => this.offline(check));
     await this.check("5.16", "Older phone", (check) => this.olderPhone(check));
-    await this.check("5.99", "Clean up test data", (check) => this.cleanup(check));
+    // Through desktop Chromium where there is one: the device's session needn't work for it.
+    await this.check("5.99", "Clean up test data", (check) => this.cleanup(check), { needsDevice: !this.cleanupBrowser });
     return this.results;
   }
 
@@ -374,29 +381,68 @@ export class DeviceChecks {
     check.ok(`share link created (${new URL(this.data.shareLink).pathname.replace(/[A-Za-z0-9_-]{8,}$/, "…")})`);
   }
 
+  /**
+   * The test data's removal (cleanup.ts): through desktop Chromium with the saved
+   * sign-in where there is one, else on the device. The notes are found by the
+   * routes they opened at, so an owner's note with the same title is never touched.
+   */
   private async cleanup(check: Check) {
-    const { noteTitle, created } = this.data;
-    const testNote = created.find((note) => note.title === noteTitle);
-    if (this.data.shareLink && testNote) {
-      await this.app.openNoteAt(testNote.route);
-      check.expect(await this.app.stopSharing(), "stopped sharing the test note");
-      const status = await this.t
-        .execute(`return fetch(${JSON.stringify(this.data.shareLink)}, { credentials: "omit", cache: "no-store" }).then((r) => r.status);`)
-        .catch(() => null);
-      check.expect(status === 404 || status === 410, `the share link now answers ${status ?? "nothing"}`);
-    }
-    for (const { title, route } of created) {
+    const { noteTitle, created, shareLink } = this.data;
+    const notes = created.map((note) => ({ ...note, shareLink: note.title === noteTitle ? shareLink : null }));
+    let browser: CleanupBrowser | null = null;
+    if (this.cleanupBrowser) {
+      if (notes.length === 0) {
+        check.info("no test notes were made: nothing to remove");
+        return;
+      }
+      // The device's edits go first: one still on its way after the deletions could bring a note back.
+      if (!this.keeper?.lost()) {
+        const pending = await this.deviceSynced();
+        if (pending) check.info(pending);
+      }
       try {
-        const removed = await this.app.removeNote(route, title === noteTitle ? () => this.measureToast() : undefined);
-        const named = removed.title === title ? `"${title}"` : `"${title}" (titled "${removed.title}": its title never took)`;
-        check.ok(`${named} moved to the Trash (opened at ${route})`);
-        check.expect(removed.deleted, `${named} deleted from the Trash for good${removed.trashName === removed.title ? "" : ` (as "${removed.trashName}" there)`}`);
+        browser = await this.cleanupBrowser();
+        check.info(`clean-up in ${browser.label}`);
       } catch (error) {
-        check.fail(`couldn't remove "${title}" (${route}): ${message(error)}; delete it by hand`);
+        check.info(`desktop Chromium didn't open for the clean-up (${message(error)}): cleaning up on the device`);
+        if (this.keeper?.lost()) {
+          const { unavailable } = await this.sessionReady("5.99");
+          if (unavailable) {
+            check.fail(`${unavailable}; delete by hand: ${notes.map((note) => `"${note.title}"`).join(", ")}`);
+            return;
+          }
+        }
+      }
+    } else check.info("clean-up on the device: no saved sign-in for desktop Chromium (npm run devices:login)");
+    try {
+      const target: CleanupTarget = browser ?? {
+        label: this.device.name,
+        app: this.app,
+        publicStatus: async (link) =>
+          (await this.t
+            .execute(`return fetch(${JSON.stringify(link)}, { credentials: "omit", cache: "no-store" }).then((r) => r.status);`)
+            .catch(() => null)) as number | null,
+      };
+      // The Undo toast is measured against the device's insets (5.06): only on the device's own clean-up.
+      await removeRunNotes(target, notes, check, browser ? {} : { toastFor: noteTitle, onToast: () => this.measureToast() });
+      // The deletions sync in the background; give them a moment before the browser closes.
+      await sleep(5000);
+    } finally {
+      await browser?.close().catch(() => undefined);
+    }
+  }
+
+  /** Before the clean-up elsewhere: waits (bounded) until the test notes read Synced on the device. Returns a line when they didn't, or null. */
+  private async deviceSynced() {
+    for (const note of this.data.created) {
+      try {
+        await this.app.openNoteAt(note.route);
+        if (!(await this.app.waitSynced(30_000))) return `"${note.title}" didn't read Synced on the device within 30 s before the clean-up`;
+      } catch (error) {
+        return `couldn't check "${note.title}" is synced on the device before the clean-up (${message(error)})`;
       }
     }
-    // The deletions sync in the background; give them a moment before the browser closes.
-    await sleep(5000);
+    return null;
   }
 
   /** Waits until an element stops moving (a sheet or toast finishing its entrance). */
@@ -733,7 +779,11 @@ export class DeviceChecks {
         await this.shot(check, "share-page");
       } else check.fail("share page didn't show the note");
     } else check.fail("share page: no share link was created");
-    check.info("Undo toast: measured while the test note is deleted at the end (below)");
+    check.info(
+      this.cleanupBrowser
+        ? "Undo toast: measured only when the clean-up deletes the test note on this device (it runs in desktop Chromium unless that won't open)"
+        : "Undo toast: measured while the test note is deleted at the end (below)",
+    );
     check.info(
       "not measured: the Update available notice (it needs a new deployment; e2e/install.spec.ts checks it against emulated insets) and the installed app's own window (see 5.15)",
     );

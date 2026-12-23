@@ -35,6 +35,8 @@ export interface PlaywrightTransportOptions {
    * (the self-test; e2e/motion.spec.ts presses with the mouse for the same reason).
    */
   holdWithMouse?: boolean;
+  /** Every tap and swipe with the mouse: a desktop page (the clean-up's Chromium, cleanup.ts). */
+  mouse?: boolean;
   /** Runs after every load this transport makes (the self-test puts its emulated safe-area insets back: a navigation drops them). */
   afterLoad?: () => Promise<void>;
 }
@@ -90,7 +92,7 @@ export class PlaywrightTransport implements Transport {
 
   async tap(point: Point, holdMs = 50) {
     if (this.options.nativeTouch) return this.options.nativeTouch.tap(point, holdMs);
-    if (this.options.holdWithMouse && holdMs > 200) {
+    if (this.options.mouse || (this.options.holdWithMouse && holdMs > 200)) {
       await this.page.mouse.move(point.x, point.y);
       await this.page.mouse.down();
       await sleep(holdMs);
@@ -117,7 +119,7 @@ export class PlaywrightTransport implements Transport {
     if (this.options.nativeTouch) return this.options.nativeTouch.swipe(points, durationMs);
     const path = interpolate(points, Math.max(2, Math.round(durationMs / 16)));
     const step = durationMs / (path.length - 1);
-    const cdp = await this.session();
+    const cdp = this.options.mouse ? null : await this.session();
     if (!cdp) {
       await this.page.mouse.move(path[0].x, path[0].y);
       await this.page.mouse.down();

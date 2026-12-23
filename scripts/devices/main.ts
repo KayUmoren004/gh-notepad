@@ -20,10 +20,11 @@ import { createInterface } from "node:readline/promises";
 import { chromium } from "playwright";
 import { AndroidEmulator, androidTools } from "./android";
 import { calibrateSession } from "./calibrate";
+import { openCleanupBrowser, removeRunNotes, type CleanupBrowser } from "./cleanup";
 import { DeviceChecks, type DeviceProfile, type RunContext } from "./checks";
 import { bootSimulator, chooseSimulator, listSimulators, SafariDriver, SafariTransport, shutdownSimulator, simctlAvailable, type SessionCookie, type Simulator } from "./ios";
 import { diagnoseDevice, diagnosePlan } from "./diagnose";
-import { copyToClipboard, createResultsDir, writeResults, type CheckResult, type RunInfo } from "./results";
+import { Check, copyToClipboard, createResultsDir, writeResults, type CheckResult, type RunInfo } from "./results";
 import { selfTest } from "./self-test";
 import { SafariKeeper } from "./safari-keeper";
 import { probe, sleep, waitFor, type Transport } from "./transport";
@@ -75,6 +76,13 @@ Options:
   --self-test        run every check on Playwright's emulated devices against a
                      local build and the fake GitHub (no simulators needed)
   --no-build         with --self-test: reuse the existing .next build
+  --cleanup <run id> remove a run's test notes left behind (e.g. 20261222-2218):
+                     finds the notes titled "Devices <run id> …" in your notebooks,
+                     stops their share links, moves them to the Trash and deletes
+                     them for good, and empties anything under that name from the
+                     Trash; in desktop Chromium with the saved sign-in (run
+                     devices:login first); asks first unless --yes; writes
+                     manual-results/devices-cleanup-<time>/
   --diagnose         on the iPhone and iPad simulators (or --only iphone / ipad):
                      sign in, find out which input reaches the page, open the
                      palette and create (and delete) a note by tap, ⌘K on the
@@ -82,8 +90,11 @@ Options:
   --help             this text
 
 The run creates two notes per device named "Devices <run id> …" (one with a
-tag and a share link), and removes them at the end: share link stopped, notes
-deleted and emptied from the Trash. It touches nothing else. --diagnose creates
+tag and a share link), and removes them at the end: share link stopped (and
+checked to answer 404 from outside), notes deleted and emptied from the Trash,
+in desktop Chromium with the saved sign-in (on the simulator when there is
+none). It touches nothing else. If a run is cut short, --cleanup <run id>
+removes what it left. --diagnose creates
 one note per simulator and deletes it for good straight away.
 
 Every session starts with an input calibration: a transparent layer over the
@@ -119,6 +130,7 @@ interface Options {
   ipad?: string;
   avd?: string;
   checks?: string[];
+  cleanup?: string;
   yes: boolean;
   selfTest: boolean;
   diagnose: boolean;
@@ -142,6 +154,7 @@ function parse(argv: string[]): Options {
     else if (arg === "--ipad") options.ipad = next();
     else if (arg === "--avd") options.avd = next();
     else if (arg === "--checks") options.checks = next().split(",").map((value) => value.trim());
+    else if (arg === "--cleanup") options.cleanup = next().trim();
     else if (arg === "--yes" || arg === "-y") options.yes = true;
     else if (arg === "--self-test") options.selfTest = true;
     else if (arg === "--no-build") options.build = false;
@@ -438,6 +451,12 @@ async function realRun(options: Options, appUrl: string) {
 
   const results: CheckResult[] = [];
   const environment: string[] = [];
+  const cleanupBrowser = cleanupBrowserFor(appUrl);
+  environment.push(
+    cleanupBrowser
+      ? `clean-up: desktop Chromium (Playwright) with the saved sign-in (${authFile})`
+      : "clean-up: on each device (no saved sign-in for desktop Chromium: npm run devices:login)",
+  );
   let driver: SafariDriver | null = null;
   try {
     for (const [simulator, form] of [
@@ -459,7 +478,7 @@ async function realRun(options: Options, appUrl: string) {
               large: form === "tablet" || /Pro Max|Plus/.test(simulator.name),
               manual: iosManual,
             };
-            results.push(...(await new DeviceChecks(transport, profile, run, log, options.checks ?? null, keeper).runAll()));
+            results.push(...(await new DeviceChecks(transport, profile, run, log, options.checks ?? null, keeper, cleanupBrowser).runAll()));
           } finally {
             environment.push(keeper.summary());
             const siteData = keeper.siteData();
@@ -493,7 +512,7 @@ async function realRun(options: Options, appUrl: string) {
       environment.push(`android: ${name}, viewport ${state.viewport.innerWidth}×${state.viewport.innerHeight} @${state.viewport.dpr}x, driven by Playwright _android`);
       await calibrateSession(transport, "android", environment, log);
       const profile: DeviceProfile = { name, slug: "android", platform: "android", form: "phone", large: false, manual: androidManual };
-      results.push(...(await new DeviceChecks(transport, profile, run, log, options.checks ?? null).runAll()));
+      results.push(...(await new DeviceChecks(transport, profile, run, log, options.checks ?? null, null, cleanupBrowser).runAll()));
     } catch (error) {
       console.error(`  ${error instanceof Error ? error.message : String(error)}`);
       results.push(startFailure(emulator?.name || "Android emulator", error));
@@ -503,6 +522,82 @@ async function realRun(options: Options, appUrl: string) {
     }
   }
   finish(run.dir, { app: appUrl, environment }, results, started);
+}
+
+/** Opens desktop Chromium with the saved sign-in for the clean-up, or null when there is no saved sign-in (or no Chromium). */
+function cleanupBrowserFor(appUrl: string): (() => Promise<CleanupBrowser>) | null {
+  if (savedCookies(appUrl).length === 0 || !existsSync(chromium.executablePath())) return null;
+  return () => openCleanupBrowser(appUrl, authFile);
+}
+
+/**
+ * `--cleanup <run id>`: a run's test notes, found by their title prefix
+ * "Devices <run id> " in desktop Chromium with the saved sign-in, removed as 5.99
+ * removes them (cleanup.ts), then anything left in the Trash under the prefix.
+ */
+async function cleanupRun(options: Options, appUrl: string, runId: string) {
+  if (!/^\d{8}-\d{4}$/.test(runId)) {
+    console.error(`✗ --cleanup takes a run id like 20261222-2218 (the "Run id" a run prints, and its notes' titles carry), not ${JSON.stringify(runId)}.`);
+    process.exit(1);
+  }
+  const open = cleanupBrowserFor(appUrl);
+  if (!open) {
+    console.error(
+      savedCookies(appUrl).length === 0
+        ? `✗ No saved sign-in for ${appUrl}: run \`npm run devices:login\` first.`
+        : "✗ Playwright's Chromium isn't installed: run `npx playwright install chromium` first.",
+    );
+    process.exit(1);
+  }
+  const prefix = `Devices ${runId} `;
+  const started = new Date();
+  log(`App: ${appUrl}\nClean-up of run ${runId}: notes titled "${prefix}…", in desktop Chromium with the saved sign-in`);
+  const browser = await open();
+  const check = new Check("5.99", `Clean up test data of run ${runId}`, browser.label);
+  try {
+    const notes = await browser.findNotes(prefix);
+    const trashed = await browser.trashedNames(prefix);
+    if (notes.length === 0 && trashed.length === 0) {
+      log(`Nothing titled "${prefix}…" in your notebooks or the Trash.`);
+      check.info(`nothing titled "${prefix}…" in the notebooks or the Trash`);
+    } else {
+      log("\nFound:");
+      for (const note of notes) log(`  - "${note.title}" (${note.route})`);
+      for (const name of trashed) log(`  - "${name}" in the Trash`);
+      if (!options.yes) {
+        const prompt = createInterface({ input: process.stdin, output: process.stdout });
+        const answer = (await prompt.question("Stop their share links and delete them for good? [y/N] ")).trim().toLowerCase();
+        prompt.close();
+        if (answer !== "y" && answer !== "yes") {
+          log("Stopped; nothing was removed.");
+          return;
+        }
+      }
+      for (const note of notes) check.info(`found "${note.title}" at ${note.route}`);
+      await removeRunNotes(browser, notes, check);
+      // Left in the Trash by a clean-up cut short (and the ones above, should their deletion not have taken).
+      for (const name of await browser.trashedNames(prefix)) {
+        try {
+          check.expect(await browser.app.deleteForever(name), `"${name}" deleted from the Trash for good`);
+        } catch (error) {
+          check.fail(`couldn't delete "${name}" from the Trash: ${error instanceof Error ? error.message.split("\n")[0] : String(error)}; delete it by hand`);
+        }
+      }
+      const left = [...(await browser.findNotes(prefix)).map((note) => `"${note.title}"`), ...(await browser.trashedNames(prefix)).map((name) => `"${name}" (Trash)`)];
+      check.expect(left.length === 0, `left titled "${prefix}…": ${left.length ? left.join(", ") : "nothing"}`);
+      // The deletions sync in the background; give them a moment before the browser closes.
+      await sleep(5000);
+    }
+  } catch (error) {
+    check.fail(`error: ${error instanceof Error ? error.message.split("\n")[0] : String(error)}`);
+  } finally {
+    await browser.close().catch(() => undefined);
+  }
+  const result = check.result();
+  log(`\n${result.status}`);
+  for (const step of result.steps) log(`  ${step.ok === true ? "ok" : step.ok === false ? "FAIL" : "info"}: ${step.text}`);
+  const dir = createResultsDir(root, started, "devices-cleanup");
+  finish(dir, { app: appUrl, environment: [`clean-up of run ${runId}: desktop Chromium (Playwright) with the saved sign-in (${authFile})`], kind: "devices-cleanup", title: "gh-notepad phone checks clean-up" }, [result], started);
 }
 
 function finish(dir: string, info: RunInfo, results: CheckResult[], started: Date) {
@@ -533,6 +628,10 @@ async function main() {
   }
   if (options.login) {
     await login(appUrl);
+    return;
+  }
+  if (options.cleanup !== undefined) {
+    await cleanupRun(options, appUrl, options.cleanup);
     return;
   }
   if (options.diagnose) {
