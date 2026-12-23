@@ -27,7 +27,7 @@ import {
 } from "./app-flows";
 import type { Spec, TapRecord } from "./probes";
 import { Check, type CheckResult } from "./results";
-import { ensureFocus, probe, sleep, tapOn, typeChecked, waitFor, waitForGone, waitForSpec, type Transport } from "./transport";
+import { ensureFocus, probe, sleep, tapOn, typeChecked, waitFor, waitForGone, waitForSpec, type SessionKeeper, type Transport } from "./transport";
 
 /** The thresholds, in one place. */
 export const thresholds = {
@@ -140,6 +140,8 @@ export class DeviceChecks {
     readonly log: (line: string) => void,
     /** Only these checks (test data and clean-up always run). */
     readonly only: string[] | null = null,
+    /** Replaces a lost browser session (Safari); without one, a lost session fails the checks after it. */
+    readonly keeper: SessionKeeper | null = null,
   ) {
     this.app = new App(t, run.appUrl);
     const prefix = `Devices ${run.id} ${device.slug}`;
@@ -162,16 +164,62 @@ export class DeviceChecks {
     if (await this.t.screenshot(path).catch(() => false)) check.screenshots.push(path);
   }
 
-  /** Runs one check, turning a harness error into a FAIL step with a screenshot. */
+  /** Why the browser session was lost (it awaits a new one before the next check), or null. */
+  private lostSession: string | null = null;
+
+  /** A working session for the next check: a new one if the last was lost. Returns why there is none, or null. */
+  private async sessionReady(id: string): Promise<string | null> {
+    if (!this.keeper || !this.lostSession) return null;
+    try {
+      await this.keeper.recover(`during ${this.lostSession}`);
+      this.lostSession = null;
+      return null;
+    } catch (error) {
+      return `no working Safari session for ${id}: ${message(error)}`;
+    }
+  }
+
+  /**
+   * Runs one check, turning a harness error into a FAIL step with a screenshot.
+   * With a session keeper: a check during which the session was lost (gone, or
+   * stuck on a request) is run once more on a new session; lost again, it FAILs
+   * with both reasons, and the next check gets a new session all the same.
+   */
   private async check(id: string, title: string, body: (check: Check) => Promise<void>) {
-    const check = new Check(id, title, this.device.name);
+    let check = new Check(id, title, this.device.name);
     if (this.only && !this.only.includes(id) && id !== "5.00" && id !== "5.99") return check;
     this.log(`  ${id} ${title}`);
-    try {
-      await body(check);
-    } catch (error) {
-      check.fail(`error: ${message(error)}`);
-      await this.shot(check, "error");
+    let firstLoss: string | null = null;
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      check = new Check(id, title, this.device.name);
+      const unavailable = await this.sessionReady(id);
+      if (unavailable) {
+        check.fail(unavailable);
+        break;
+      }
+      if (firstLoss) check.info(`Safari's session was lost during the first attempt (${firstLoss}); this is the retry on a new session`);
+      let failure: unknown = null;
+      try {
+        await body(check);
+      } catch (error) {
+        failure = error;
+      }
+      const lost = this.keeper?.lost() ?? null;
+      if (lost) {
+        this.lostSession = `${id} (${lost})`;
+        if (attempt === 1) {
+          firstLoss = lost;
+          continue;
+        }
+        check.fail(`Safari's session was lost twice: ${firstLoss}, then ${lost}`);
+        await this.shot(check, "error");
+        break;
+      }
+      if (failure) {
+        check.fail(`error: ${message(failure)}`);
+        await this.shot(check, "error");
+      }
+      break;
     }
     const result = check.result();
     this.results.push(result);
@@ -216,8 +264,31 @@ export class DeviceChecks {
     }
   }
 
+  /**
+   * Before a retry of the test data on a new session: takes down what the lost
+   * attempt made (its share link, its notes), so the notes' titles stay unique.
+   */
+  private async discardLostAttempt(check: Check) {
+    const testNote = this.data.created.find((note) => note.title === this.data.noteTitle);
+    if (this.data.shareLink && testNote) {
+      await this.app.openNoteAt(testNote.route);
+      check.info(`the lost attempt's share link: ${(await this.app.stopSharing()) ? "stopped" : "couldn't be stopped (clean-up tries again)"}`);
+      this.data.shareLink = null;
+    }
+    for (const note of this.data.created.splice(0)) {
+      try {
+        const removed = await this.app.removeNote(note.route);
+        check.info(`removed "${note.title}" (${note.route}), made by the attempt that lost its session${removed.deleted ? "" : "; still in the Trash"}`);
+      } catch (error) {
+        this.data.created.push(note);
+        check.info(`couldn't remove "${note.title}" (${note.route}) made by the lost attempt (${message(error)}); clean-up tries again`);
+      }
+    }
+  }
+
   private async setup(check: Check) {
     const { noteTitle, longTitle, tag } = this.data;
+    if (this.data.created.length > 0) await this.discardLostAttempt(check);
     await this.createNote(noteTitle, "Checked on a phone by scripts/devices.");
     check.ok(`created "${noteTitle}"`);
     await this.app.addTag(tag);

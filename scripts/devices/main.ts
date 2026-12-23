@@ -19,13 +19,15 @@ import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { chromium } from "playwright";
 import { AndroidEmulator, androidTools } from "./android";
-import { calibrateInput, calibrateTyping } from "./calibrate";
+import { calibrateSession } from "./calibrate";
 import { DeviceChecks, type DeviceProfile, type RunContext } from "./checks";
 import { bootSimulator, chooseSimulator, listSimulators, SafariDriver, SafariTransport, shutdownSimulator, simctlAvailable, type SessionCookie, type Simulator } from "./ios";
 import { diagnoseDevice, diagnosePlan } from "./diagnose";
 import { copyToClipboard, createResultsDir, writeResults, type CheckResult, type RunInfo } from "./results";
 import { selfTest } from "./self-test";
+import { SafariKeeper } from "./safari-keeper";
 import { probe, sleep, waitFor, type Transport } from "./transport";
+import { SessionLostError } from "./webdriver";
 
 const root = resolve(__dirname, "..", "..");
 const authFile = join(root, "manual-results", ".auth", "devices.json");
@@ -218,7 +220,14 @@ async function login(appUrl: string) {
  * and waiting until they have.
  */
 async function ensureSignedIn(transport: Transport, appUrl: string, device: string, inject: ((cookies: SessionCookie[]) => Promise<void>) | null) {
-  const signedIn = async () => !!(await probe(transport, "state").catch(() => null))?.signedIn;
+  const signedIn = async () =>
+    !!(
+      await probe(transport, "state").catch((error: unknown) => {
+        // A lost session never signs in: fail now, not after the 20-minute wait.
+        if (error instanceof SessionLostError) throw error;
+        return null;
+      })
+    )?.signedIn;
   const settle = () => waitFor(signedIn, (value) => value, 10_000, 500);
   await transport.goto(new URL("/notes", appUrl).href);
   if (await settle()) return "already signed in";
@@ -269,32 +278,6 @@ const androidManual = {
   install: "Install app is Chrome's own menu, which Playwright can't press: in Chrome's ⋮ menu tap Install app (or Add to Home screen), open it from the home screen, and check it opens offline (turn on airplane mode).",
 };
 
-/** The input and typing calibrations for one session: what they found goes to the terminal and to results.md's header. */
-async function calibrate(transport: Transport, slug: string, environment: string[]) {
-  try {
-    const calibration = await calibrateInput(transport);
-    log(`  input: ${calibration.summary}`);
-    for (const line of calibration.lines) log(`    ${line}`);
-    environment.push(`${slug} input: ${calibration.summary}`);
-    environment.push(`${slug} input tried: ${calibration.lines.join(" | ")}`);
-  } catch (error) {
-    const text = error instanceof Error ? error.message.split("\n")[0] : String(error);
-    log(`  input calibration failed (${text}); taps stay as they were`);
-    environment.push(`${slug} input: calibration failed (${text}); taps stay as touch actions`);
-  }
-  try {
-    const typing = await calibrateTyping(transport);
-    log(`  typing: ${typing.summary}`);
-    for (const line of typing.lines) log(`    ${line}`);
-    environment.push(`${slug} typing: ${typing.summary}`);
-    environment.push(`${slug} typing tried: ${typing.lines.join(" | ")}`);
-  } catch (error) {
-    const text = error instanceof Error ? error.message.split("\n")[0] : String(error);
-    log(`  typing calibration failed (${text}); typing stays as it was`);
-    environment.push(`${slug} typing: calibration failed (${text}); typing stays as it was`);
-  }
-}
-
 /** The simulators to use, and what's missing, for the iOS part of a run. */
 async function iosTargets(options: Options) {
   const wants = (name: string) => !options.only || options.only.includes(name);
@@ -324,7 +307,7 @@ async function onSimulator(
   form: "phone" | "tablet",
   appUrl: string,
   environment: string[],
-  body: (transport: SafariTransport, slug: string) => Promise<void>,
+  body: (transport: SafariTransport, slug: string, keeper: SafariKeeper) => Promise<void>,
 ) {
   log(`\n${simulator.name} (iOS ${simulator.os})`);
   const booted = await bootSimulator(simulator, log);
@@ -332,14 +315,16 @@ async function onSimulator(
   const slug = form === "phone" ? "iphone" : "ipad";
   try {
     await transport.open();
-    const how = await ensureSignedIn(transport, appUrl, `the ${simulator.name} simulator`, async (cookies) => {
-      transport.cookies = cookies;
-      await transport.addCookies(cookies);
-    });
-    log(`  ${how}`);
+    const keeper = new SafariKeeper(transport, slug, environment, () =>
+      ensureSignedIn(transport, appUrl, `the ${simulator.name} simulator`, async (cookies) => {
+        transport.cookies = cookies;
+        await transport.addCookies(cookies);
+      }),
+    log);
+    log(`  ${await keeper.signIn()}`);
     const state = await probe(transport, "state");
     environment.push(`${slug}: ${simulator.name}, iOS ${simulator.os}, Safari (${state.userAgent.match(/Version\/[\d.]+/)?.[0] ?? "version unknown"}), viewport ${state.viewport.innerWidth}×${state.viewport.innerHeight} @${state.viewport.dpr}x, driven by safaridriver`);
-    await body(transport, slug);
+    await body(transport, slug, keeper);
   } finally {
     await transport.close();
     // Rotation goes to the frontmost Simulator window: the next simulator's must be the only one.
@@ -448,17 +433,21 @@ async function realRun(options: Options, appUrl: string) {
       driver ??= await SafariDriver.start(Number(process.env.DEVICES_SAFARIDRIVER_PORT ?? 4444));
       const name = `${simulator.name} (iOS ${simulator.os}), Safari`;
       try {
-        await onSimulator(driver, simulator, form, appUrl, environment, async (transport, slug) => {
-          await calibrate(transport, slug, environment);
-          const profile: DeviceProfile = {
-            name,
-            slug,
-            platform: "ios",
-            form,
-            large: form === "tablet" || /Pro Max|Plus/.test(simulator.name),
-            manual: iosManual,
-          };
-          results.push(...(await new DeviceChecks(transport, profile, run, log, options.checks ?? null).runAll()));
+        await onSimulator(driver, simulator, form, appUrl, environment, async (transport, slug, keeper) => {
+          try {
+            await keeper.start();
+            const profile: DeviceProfile = {
+              name,
+              slug,
+              platform: "ios",
+              form,
+              large: form === "tablet" || /Pro Max|Plus/.test(simulator.name),
+              manual: iosManual,
+            };
+            results.push(...(await new DeviceChecks(transport, profile, run, log, options.checks ?? null, keeper).runAll()));
+          } finally {
+            environment.push(keeper.summary());
+          }
         });
       } catch (error) {
         console.error(`  ${error instanceof Error ? error.message : String(error)}`);
@@ -485,7 +474,7 @@ async function realRun(options: Options, appUrl: string) {
       log(`  ${how}`);
       const state = await probe(transport, "state");
       environment.push(`android: ${name}, viewport ${state.viewport.innerWidth}×${state.viewport.innerHeight} @${state.viewport.dpr}x, driven by Playwright _android`);
-      await calibrate(transport, "android", environment);
+      await calibrateSession(transport, "android", environment, log);
       const profile: DeviceProfile = { name, slug: "android", platform: "android", form: "phone", large: false, manual: androidManual };
       results.push(...(await new DeviceChecks(transport, profile, run, log, options.checks ?? null).runAll()));
     } catch (error) {

@@ -327,3 +327,35 @@ export async function calibrateTyping(t: Transport): Promise<TypingCalibration> 
   t.useTyping?.(choice);
   return { summary, lines, choice };
 }
+
+/**
+ * The input and typing calibrations for one session: what they found goes to
+ * the terminal (`say`) and to `environment` (results.md's header). Stops after
+ * the input calibration when `stop()` holds (the session was lost: the caller
+ * starts a new one and calibrates that instead).
+ */
+export async function calibrateSession(transport: Transport, slug: string, environment: string[], say: (line: string) => void, stop: () => boolean = () => false) {
+  try {
+    const calibration = await calibrateInput(transport);
+    say(`  input: ${calibration.summary}`);
+    for (const line of calibration.lines) say(`    ${line}`);
+    environment.push(`${slug} input: ${calibration.summary}`);
+    environment.push(`${slug} input tried: ${calibration.lines.join(" | ")}`);
+  } catch (error) {
+    const text = error instanceof Error ? error.message.split("\n")[0] : String(error);
+    say(`  input calibration failed (${text}); taps stay as they were`);
+    environment.push(`${slug} input: calibration failed (${text}); taps stay as touch actions`);
+  }
+  if (stop()) return;
+  try {
+    const typing = await calibrateTyping(transport);
+    say(`  typing: ${typing.summary}`);
+    for (const line of typing.lines) say(`    ${line}`);
+    environment.push(`${slug} typing: ${typing.summary}`);
+    environment.push(`${slug} typing tried: ${typing.lines.join(" | ")}`);
+  } catch (error) {
+    const text = error instanceof Error ? error.message.split("\n")[0] : String(error);
+    say(`  typing calibration failed (${text}); typing stays as it was`);
+    environment.push(`${slug} typing: calibration failed (${text}); typing stays as it was`);
+  }
+}
