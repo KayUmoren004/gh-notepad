@@ -1,5 +1,6 @@
 import { compareNatural } from "@/lib/format";
 import { deleteDatabase, type DatabaseOptions } from "./database";
+import { clearJournal } from "./journal";
 import { openDeviceStore as openStoreOnDevice } from "./store";
 import type { Account, DeviceStore, DeviceStoreOptions } from "./types";
 
@@ -99,7 +100,7 @@ export async function unsyncedNotes(account: Account, options: DatabaseOptions =
 
 /**
  * Removes everything the account keeps on this device: its stores are closed,
- * its database deleted and its device keys cleared. Unsynced edits are lost
+ * its database deleted and its journal and device keys cleared. Unsynced edits are lost
  * with it; ask `unsyncedNotes` first. Other accounts' data is untouched.
  */
 export async function deleteDeviceData(account: Account, options: DeviceDataOptions = {}): Promise<void> {
@@ -107,5 +108,7 @@ export async function deleteDeviceData(account: Account, options: DeviceDataOpti
     if (onDevice(entry, account, options)) await entry.store.close();
   }
   await deleteDatabase(account.id, options);
-  clearDeviceKeys(account.login, options.storage);
+  const storage = options.storage ?? defaultStorage();
+  clearJournal(storage, account.id);
+  clearDeviceKeys(account.login, storage);
 }

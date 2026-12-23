@@ -17,7 +17,38 @@ export class WebDriverError extends Error {
   }
 }
 
+/**
+ * Thrown by every call on a session that is gone or stuck, without asking
+ * safaridriver again: the first such failure is kept (`reason`), so a check
+ * stops quickly and the run can start a new session (main.ts).
+ */
+export class SessionLostError extends Error {
+  constructor(readonly reason: string) {
+    super(`Safari's session is lost (${reason})`);
+  }
+}
+
+/**
+ * The errors that mean the session is gone or stuck: W3C "invalid session id"
+ * and "no such window" (Safari closed or its window went away), and a request
+ * that got no answer within its timeout ("request timeout", this client's own).
+ * "unknown error" is ambiguous: the session is asked something harmless, and
+ * counts as lost only if that fails too.
+ */
+const goneErrors = new Set(["invalid session id", "no such window", "request timeout", "unreachable"]);
+
 export type Action = Record<string, unknown>;
+
+/**
+ * The id in a web element reference, as execute-script returns a DOM element
+ * (W3C "JSON clone": `{ "element-6066-…": id }`; older drivers used `ELEMENT`), or null.
+ */
+export function elementIdOf(value: unknown): string | null {
+  if (!value || typeof value !== "object") return null;
+  const record = value as Record<string, unknown>;
+  const id = record[ELEMENT] ?? record.ELEMENT;
+  return typeof id === "string" ? id : null;
+}
 
 export interface InputSource {
   type: "pointer" | "key" | "none";
@@ -43,6 +74,9 @@ export const keys: Record<string, string> = {
 };
 
 export class WebDriverSession {
+  /** Why the session is gone or stuck, once a call found out; every later call throws `SessionLostError`. */
+  lost: string | null = null;
+
   private constructor(
     readonly base: string,
     readonly id: string,
@@ -57,8 +91,26 @@ export class WebDriverSession {
     return new WebDriverSession(base, value.sessionId, value.capabilities);
   }
 
-  private call(method: string, path: string, body?: unknown, timeoutMs?: number) {
-    return request(this.base, method, `/session/${this.id}${path}`, body, timeoutMs);
+  private async call(method: string, path: string, body?: unknown, timeoutMs?: number) {
+    if (this.lost) throw new SessionLostError(this.lost);
+    try {
+      return await request(this.base, method, `/session/${this.id}${path}`, body, timeoutMs);
+    } catch (error) {
+      if (!(error instanceof WebDriverError)) throw error;
+      if (goneErrors.has(error.error)) this.lost = describeError(error);
+      else if (error.error === "unknown error" && !(await this.answers())) this.lost = `${describeError(error)}, and the session no longer answers`;
+      if (this.lost) throw new SessionLostError(this.lost);
+      throw error;
+    }
+  }
+
+  /** Whether the session still answers a harmless question (its URL) within `timeoutMs`. */
+  async answers(timeoutMs = 10_000) {
+    if (this.lost) return false;
+    return request(this.base, "GET", `/session/${this.id}/url`, undefined, timeoutMs).then(
+      () => true,
+      () => false,
+    );
   }
 
   navigate(url: string) {
@@ -94,11 +146,12 @@ export class WebDriverSession {
   sendKeys(element: string, text: string) {
     return this.call("POST", `/element/${element}/value`, { text });
   }
-  performActions(actions: InputSource[]) {
-    return this.call("POST", "/actions", { actions }, 60_000);
+  performActions(actions: InputSource[], timeoutMs = 60_000) {
+    return this.call("POST", "/actions", { actions }, timeoutMs);
   }
-  releaseActions() {
-    return this.call("DELETE", "/actions");
+  /** Release Actions, bounded short: on iOS 26.5 it can hang after a touch drag, and the session with it. */
+  releaseActions(timeoutMs = 5000) {
+    return this.call("DELETE", "/actions", undefined, timeoutMs);
   }
   addCookie(cookie: { name: string; value: string; path?: string; domain?: string; secure?: boolean; httpOnly?: boolean; expiry?: number; sameSite?: "Lax" | "Strict" | "None" }) {
     return this.call("POST", "/cookie", { cookie });
@@ -110,19 +163,36 @@ export class WebDriverSession {
   windowRect() {
     return this.call("GET", "/window/rect") as Promise<{ x: number; y: number; width: number; height: number }>;
   }
-  delete() {
-    return this.call("DELETE", "", undefined, 30_000);
+  /** Ends the session; asked even when it is lost (best effort), with a short timeout. */
+  delete(timeoutMs = 10_000) {
+    return request(this.base, "DELETE", `/session/${this.id}`, undefined, timeoutMs);
   }
 }
 
+/** e.g. `no such window` or `request timeout: POST /actions got no answer within 60 s`. */
+function describeError(error: WebDriverError) {
+  return error.message.replace(/:\s*$/, "");
+}
+
+/** Every request has a timeout; one that runs out throws "request timeout", naming the command. */
 async function request(base: string, method: string, path: string, body: unknown, timeoutMs = 30_000): Promise<unknown> {
-  const response = await fetch(`${base}${path}`, {
-    method,
-    headers: body === undefined ? undefined : { "content-type": "application/json; charset=utf-8" },
-    body: body === undefined ? undefined : JSON.stringify(body),
-    signal: AbortSignal.timeout(timeoutMs),
-  });
-  const text = await response.text();
+  const command = `${method} ${path.replace(/^\/session\/[^/]+/, "") || "/session"}`;
+  let response: Response;
+  let text: string;
+  try {
+    response = await fetch(`${base}${path}`, {
+      method,
+      headers: body === undefined ? undefined : { "content-type": "application/json; charset=utf-8" },
+      body: body === undefined ? undefined : JSON.stringify(body),
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    text = await response.text();
+  } catch (error) {
+    const name = error instanceof Error ? error.name : "";
+    if (name === "TimeoutError" || name === "AbortError")
+      throw new WebDriverError("request timeout", `${command} got no answer within ${Math.round(timeoutMs / 1000)} s`, 0);
+    throw new WebDriverError("unreachable", `${command}: safaridriver didn't answer (${error instanceof Error ? error.message : String(error)})`, 0);
+  }
   let payload: { value?: unknown } = {};
   try {
     payload = text ? (JSON.parse(text) as { value?: unknown }) : {};

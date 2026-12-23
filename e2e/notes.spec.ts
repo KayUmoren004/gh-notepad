@@ -1,6 +1,7 @@
 import { fakeGitHubUrl, notebookMembers } from "./support/env";
 import type { FakeGitHubControl } from "../test/fake-github/client";
 import { expect, test } from "./support/fixtures";
+import { loseIndexedDbWorkOnPagehide } from "./support/webkit-unload";
 
 /** This spec's own member for the running Playwright project: see `notebookMembers`. */
 const member = () => notebookMembers.notes[test.info().project.name as "desktop" | "phone"];
@@ -136,6 +137,36 @@ test("a tag or a body edit the page shows survives a reload straight after it, a
   expect(files[`${title}.md`]).toMatch(new RegExp(`\\ntags: \\[${tag}\\]\\n`));
   expect(files[`${title}.md`]).toMatch(/\n---\nFirst line, then more\n$/);
 });
+
+for (const browser of ["this browser", "a browser that loses IndexedDB work as the page goes, as Safari on iOS does"]) {
+  test(`a tag the page shows survives navigating away straight after it, and reaches GitHub, in ${browser}`, async ({ page, signInAs, fakeGitHub }, testInfo) => {
+    if (browser !== "this browser") await loseIndexedDbWorkOnPagehide(page);
+    const title = `Navigate soon ${testInfo.project.name} ${Date.now()}-${testInfo.repeatEachIndex}`;
+    const tag = `tagged-${testInfo.repeatEachIndex}`;
+    await signInAs(member());
+    await page.getByRole("button", { name: "New note" }).click();
+    const titleField = page.getByRole("textbox", { name: "Title" });
+    await expect(titleField).toBeFocused();
+    await titleField.fill(title);
+    await page.keyboard.press("Enter");
+    await expect(page).toHaveURL(/\/notes\/[0-9a-f-]{36}$/);
+    const noteUrl = page.url();
+
+    // Tagged, and at once a full page load elsewhere: as a person following a link, or a script setting `location`.
+    await page.getByRole("combobox", { name: "Add tag" }).click();
+    await page.keyboard.type(`${tag}\n`);
+    await expect(page.getByRole("button", { name: `Remove tag ${tag}` })).toBeVisible();
+    await page.goto("/notes");
+    await expect(page.getByRole("button", { name: "New note" })).toBeVisible({ timeout: 20_000 });
+
+    await page.goto(noteUrl);
+    await expect(titleField).toHaveValue(title, { timeout: 20_000 });
+    await expect(page.getByRole("button", { name: `Remove tag ${tag}` })).toBeVisible();
+    await expect(page.getByRole("status")).toHaveText("Synced", { timeout: 20_000 });
+    const files = await fakeGitHub.files(member(), "my-notes");
+    expect(files[`${title}.md`]).toMatch(new RegExp(`\\ntags: \\[${tag}\\]\\n`));
+  });
+}
 
 test.describe("phone", () => {
   test.skip(({ isMobile }) => !isMobile, "touch screens only");

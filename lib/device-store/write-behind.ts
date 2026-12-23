@@ -1,5 +1,6 @@
 import type { Table } from "dexie";
 import type { NotepadDatabase } from "./database";
+import type { Journal, JournalledEntries, TableJournal } from "./journal";
 
 /**
  * Write-behind persistence: the store changes its rows in memory at once and
@@ -16,6 +17,11 @@ import type { NotepadDatabase } from "./database";
  * before it returns, without waiting for a write before it (IndexedDB runs
  * overlapping read-write transactions in the order they began), and uses the
  * connection directly: Dexie would issue the requests a promise later.
+ *
+ * Safari on iOS can lose even a committed transaction as the page goes, so
+ * the marks of changes made on this device are also kept in the journal
+ * (`journal.ts`) until a write carrying their rows completes: `flush` journals
+ * what is marked before it takes its rows.
  */
 
 /** A table's marks: rows to write, and rows to delete from IndexedDB. */
@@ -33,6 +39,8 @@ interface Pass {
   write: (transaction: IDBTransaction) => void;
   restore: () => void;
   written: () => void;
+  /** The journal entries this pass carries, removed once it lands. */
+  journalled: JournalledEntries;
 }
 
 /** A queue the write-behind can take a pass from. */
@@ -54,9 +62,11 @@ export interface TableSpec<Row, PrimaryKey> {
   deleteFirst?: boolean;
   /** Hears the rows a write stored, as copied when it began. */
   onWritten?: (rows: Row[]) => void;
+  /** Keeps every mark until a write carrying it lands; none for a table whose rows can't be journalled (Blobs). */
+  journal?: TableJournal;
 }
 
-export function queueTable<Row, PrimaryKey>({ table, row, keyOf, deleteFirst = false, onWritten }: TableSpec<Row, PrimaryKey>): QueuedTable<PrimaryKey> {
+export function queueTable<Row, PrimaryKey>({ table, row, keyOf, deleteFirst = false, onWritten, journal }: TableSpec<Row, PrimaryKey>): QueuedTable<PrimaryKey> {
   const put = new Set<string>();
   const removed = new Map<string, PrimaryKey>();
   return {
@@ -64,10 +74,12 @@ export function queueTable<Row, PrimaryKey>({ table, row, keyOf, deleteFirst = f
     put: (key) => {
       put.add(key);
       removed.delete(key);
+      journal?.put(key, () => row(key));
     },
     remove: (key, primaryKey) => {
       put.delete(key);
       removed.set(key, primaryKey);
+      journal?.remove(key, primaryKey);
     },
     take: () => {
       const rows = [...put].flatMap((key) => {
@@ -75,6 +87,7 @@ export function queueTable<Row, PrimaryKey>({ table, row, keyOf, deleteFirst = f
         return current ? [{ ...current }] : [];
       });
       const deletions = [...removed];
+      const journalled = journal?.current([...put, ...removed.keys()]) ?? [];
       put.clear();
       removed.clear();
       return {
@@ -95,6 +108,7 @@ export function queueTable<Row, PrimaryKey>({ table, row, keyOf, deleteFirst = f
           for (const [key, primaryKey] of deletions) if (!put.has(key) && row(key) === undefined) removed.set(key, primaryKey);
         },
         written: () => onWritten?.(rows),
+        journalled,
       };
     },
   };
@@ -111,7 +125,11 @@ export interface WriteBehind {
 }
 
 /** Write-behind over `tables`, written in this order in one transaction, `delayMs` after the first change. */
-export function createWriteBehind(db: NotepadDatabase, tables: readonly QueuedTable<never>[], { delayMs }: { delayMs: number }): WriteBehind {
+export function createWriteBehind(
+  db: NotepadDatabase,
+  tables: readonly QueuedTable<never>[],
+  { delayMs, journal }: { delayMs: number; journal: Journal },
+): WriteBehind {
   let timer: ReturnType<typeof setTimeout> | undefined;
   let writing: Promise<void> = Promise.resolve();
   const names = tables.map((queue) => queue.table.name);
@@ -123,12 +141,17 @@ export function createWriteBehind(db: NotepadDatabase, tables: readonly QueuedTa
   function flush(): Promise<void> {
     clearTimeout(timer);
     timer = undefined;
+    // The journal first, so each pass knows which entries it carries.
+    journal.write();
     const passes = tables.map((queue) => queue.take());
     if (passes.every((pass) => pass.empty)) return writing;
 
     const written = commit(db, names, passes).then(
       () => {
-        for (const pass of passes) pass.written();
+        for (const pass of passes) {
+          pass.written();
+          journal.written(pass.journalled);
+        }
       },
       (error: unknown) => {
         // Keep everything marked and try again; nothing in memory is lost.

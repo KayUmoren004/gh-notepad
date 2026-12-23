@@ -1,6 +1,7 @@
 import { folderOfPath, isTrashPath, readNote, titleOfPath, type NoteFields } from "@/lib/notebook-format";
 import type { AttachmentRow, ConflictRow, FolderRow, NotebookRow, NoteRow, NotepadDatabase } from "./database";
 import type { Conflict, DeviceState, FailedAttachment, Folder, FolderMove, Note, Notebook } from "./types";
+import type { Journal } from "./journal";
 import { createWriteBehind, queueTable } from "./write-behind";
 
 /**
@@ -44,7 +45,7 @@ export type DeviceMemory = ReturnType<typeof createDeviceMemory>;
 export function createDeviceMemory(
   db: NotepadDatabase,
   rows: { notes: NoteRow[]; notebooks: NotebookRow[]; attachments: AttachmentRow[]; folders: FolderRow[]; conflicts: ConflictRow[] },
-  { writeDelayMs }: { writeDelayMs: number },
+  { writeDelayMs, journal }: { writeDelayMs: number; journal: Journal },
 ) {
   const entries = new Map<string, Entry>();
   for (const row of rows.notes) entries.set(row.key, { row, persisted: row.revision, parsed: parse(row.text) });
@@ -69,6 +70,7 @@ export function createDeviceMemory(
   const queues = {
     notes: queueTable({
       table: db.notes,
+      journal: journal.table(db.notes.name),
       row: (key) => entries.get(key)?.row,
       keyOf: (row) => row.key,
       onWritten: (rows) => {
@@ -83,14 +85,21 @@ export function createDeviceMemory(
         if (saved.length > 0) publish(saved);
       },
     }),
-    notebooks: queueTable({ table: db.notebooks, row: (id) => notebooks.get(id), keyOf: (row) => row.id }),
+    notebooks: queueTable({ table: db.notebooks, journal: journal.table(db.notebooks.name), row: (id) => notebooks.get(id), keyOf: (row) => row.id }),
+    // Never journalled: their bytes are Blobs, which localStorage can't hold.
     attachments: queueTable({ table: db.attachments, row: (key) => attachments.get(key), keyOf: rowKey }),
     // A renamed folder's row moves to a new key: the old one is deleted before the new one is put.
-    folders: queueTable({ table: db.folders, row: (key) => folders.get(key), keyOf: rowKey, deleteFirst: true }),
-    conflicts: queueTable({ table: db.conflicts, row: (copyId) => conflicts.get(copyId), keyOf: (row) => row.copyId }),
+    folders: queueTable({ table: db.folders, journal: journal.table(db.folders.name), row: (key) => folders.get(key), keyOf: rowKey, deleteFirst: true }),
+    conflicts: queueTable({
+      table: db.conflicts,
+      journal: journal.table(db.conflicts.name),
+      row: (copyId) => conflicts.get(copyId),
+      keyOf: (row) => row.copyId,
+    }),
   };
   const { schedule, flush } = createWriteBehind(db, [queues.notes, queues.notebooks, queues.attachments, queues.folders, queues.conflicts], {
     delayMs: writeDelayMs,
+    journal,
   });
 
   /** The notices shown: those whose conflict copy is a note outside the Trash. One whose copy is in the Trash waits there, shown again if it is restored. */
@@ -259,6 +268,8 @@ export function createDeviceMemory(
     conflicts,
     queues,
     getState: () => state,
+    /** Runs a change made on this device, so the journal keeps it until IndexedDB has it. */
+    local: journal.local,
     conflictViews: () => conflictViews,
     addConflicts,
     dropConflicts,

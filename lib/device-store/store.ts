@@ -22,6 +22,7 @@ import {
 } from "@/lib/notebook-format";
 import { canonicalTags, indexTags } from "@/lib/tags";
 import { NotepadDatabase, type AttachmentRow, type NoteRow } from "./database";
+import { createJournal, replayJournal } from "./journal";
 import { createSyncLedger } from "./ledger";
 import { createDeviceMemory, parse, rowKey } from "./memory";
 import type { DeviceStore, DeviceStoreOptions } from "./types";
@@ -40,6 +41,28 @@ export function personalNotebookId(login: string): string {
   return notebookId(login, PERSONAL_NOTEBOOK);
 }
 
+/** The operations the UI changes notes, folders and attachments through. */
+type LocalOperation =
+  | "createNote"
+  | "editBody"
+  | "rename"
+  | "setTags"
+  | "setShare"
+  | "moveNote"
+  | "createFolder"
+  | "renameFolder"
+  | "moveFolder"
+  | "trashNote"
+  | "trashFolder"
+  | "restoreNote"
+  | "restoreFolder"
+  | "deleteNoteForever"
+  | "deleteFolderForever"
+  | "emptyTrash"
+  | "addAttachment"
+  | "removeAttachment"
+  | "forgetNotebook";
+
 export async function openDeviceStore(options: DeviceStoreOptions): Promise<DeviceStore> {
   const { account } = options;
   const now = options.now ?? Date.now;
@@ -47,8 +70,11 @@ export async function openDeviceStore(options: DeviceStoreOptions): Promise<Devi
   const writeDelayMs = options.writeDelayMs ?? 250;
   const personalNotebook = personalNotebookId(account.login);
 
+  const storage = options.storage ?? defaultStorage();
   const db = new NotepadDatabase(account.id, options);
   await db.open();
+  // What the last page journalled but IndexedDB may have lost as it went.
+  await replayJournal(db, storage, account.id);
   const [notes, notebookRows, attachmentRows, folderRows, conflictRows] = await Promise.all([
     db.notes.toArray(),
     db.notebooks.toArray(),
@@ -57,7 +83,8 @@ export async function openDeviceStore(options: DeviceStoreOptions): Promise<Devi
     db.conflicts.toArray(),
   ]);
 
-  const memory = createDeviceMemory(db, { notes, notebooks: notebookRows, attachments: attachmentRows, folders: folderRows, conflicts: conflictRows }, { writeDelayMs });
+  const journal = createJournal(storage, account.id);
+  const memory = createDeviceMemory(db, { notes, notebooks: notebookRows, attachments: attachmentRows, folders: folderRows, conflicts: conflictRows }, { writeDelayMs, journal });
   const { entries, notebooks, attachments, folders, folderMoves, queues } = memory;
   const { getState, subscribe, publish, schedule, flush, changed, putFolder, dropNote, dropFolderForGood, deleteTrashed } = memory;
   /** Object URLs made for showing device copies, revoked when the store closes. */
@@ -140,18 +167,8 @@ export async function openDeviceStore(options: DeviceStoreOptions): Promise<Devi
     changed([id], { edit: true });
   }
 
-  return {
-    account,
-    personalNotebook,
-    getState,
-    subscribe,
-    note: (id) => getState().notes.get(id),
-    notebookRef: (id) => {
-      const row = notebooks.get(id);
-      return row?.branch ? { owner: row.owner, repo: row.repo, branch: row.branch } : null;
-    },
-    notebookHead: (id) => notebooks.get(id)?.head ?? null,
-
+  /** The UI's intent-level operations: every change the member makes on this device. */
+  const operations: Pick<DeviceStore, LocalOperation> = {
     createNote: ({ notebook = personalNotebook, folder = "" } = {}) => {
       const id = newId();
       const created = iso();
@@ -312,18 +329,6 @@ export async function openDeviceStore(options: DeviceStoreOptions): Promise<Devi
       return attachmentLink(row.path);
     },
 
-    attachmentSrc: (notebook, path) => {
-      const key = rowKey({ notebook, path });
-      const row = attachments.get(key);
-      if (!row) return null;
-      let url = objectUrls.get(key);
-      if (!url) {
-        url = URL.createObjectURL(row.bytes);
-        objectUrls.set(key, url);
-      }
-      return url;
-    },
-
     removeAttachment: (notebook, path) => {
       const key = rowKey({ notebook, path });
       const row = attachments.get(key);
@@ -373,6 +378,40 @@ export async function openDeviceStore(options: DeviceStoreOptions): Promise<Devi
       publish(keys, 0, { notebooksChanged: true });
       schedule();
     },
+  };
+
+  /** `ops`, each run inside `journal.local`, so the journal keeps what it changes until IndexedDB has it. */
+  function onThisDevice<T extends object>(ops: T): T {
+    return Object.fromEntries(
+      Object.entries(ops).map(([name, operation]) => [name, (...args: unknown[]) => journal.local(() => (operation as (...args: unknown[]) => unknown)(...args))]),
+    ) as T;
+  }
+
+  return {
+    account,
+    personalNotebook,
+    getState,
+    subscribe,
+    note: (id) => getState().notes.get(id),
+    notebookRef: (id) => {
+      const row = notebooks.get(id);
+      return row?.branch ? { owner: row.owner, repo: row.repo, branch: row.branch } : null;
+    },
+    notebookHead: (id) => notebooks.get(id)?.head ?? null,
+    attachmentSrc: (notebook, path) => {
+      const key = rowKey({ notebook, path });
+      const row = attachments.get(key);
+      if (!row) return null;
+      let url = objectUrls.get(key);
+      if (!url) {
+        url = URL.createObjectURL(row.bytes);
+        objectUrls.set(key, url);
+      }
+      return url;
+    },
+
+    // Changes made on this device: journalled until IndexedDB has them.
+    ...onThisDevice(operations),
 
     sync: createSyncLedger(memory),
     versions: createVersionCache(db),
@@ -388,4 +427,13 @@ export async function openDeviceStore(options: DeviceStoreOptions): Promise<Devi
       db.close();
     },
   };
+}
+
+/** The browser's localStorage, where there is one and it isn't blocked. */
+function defaultStorage(): Storage | undefined {
+  try {
+    return typeof localStorage === "undefined" ? undefined : localStorage;
+  } catch {
+    return undefined; // Blocked by the browser's privacy settings.
+  }
 }

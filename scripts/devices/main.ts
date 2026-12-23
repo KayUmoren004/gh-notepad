@@ -8,19 +8,27 @@
  *
  * `npm run devices -- --self-test` runs every check through Playwright's own
  * emulated devices against a local build and the fake GitHub (self-test.ts).
- * `npm run devices:login` saves a sign-in for the simulators to reuse. Run with
- * `--help` for everything else.
+ * `npm run devices:login` saves a sign-in for the simulators to reuse.
+ * `npm run devices -- --diagnose` runs only the input calibration and a short
+ * smoke of the app flows on the simulators (diagnose.ts). Every session starts
+ * with the input calibration (calibrate.ts), whose outcome heads results.md.
+ * Run with `--help` for everything else.
  */
 import { chmodSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { chromium } from "playwright";
 import { AndroidEmulator, androidTools } from "./android";
+import { calibrateSession } from "./calibrate";
+import { openCleanupBrowser, removeRunNotes, type CleanupBrowser } from "./cleanup";
 import { DeviceChecks, type DeviceProfile, type RunContext } from "./checks";
 import { bootSimulator, chooseSimulator, listSimulators, SafariDriver, SafariTransport, shutdownSimulator, simctlAvailable, type SessionCookie, type Simulator } from "./ios";
-import { copyToClipboard, createResultsDir, writeResults, type CheckResult } from "./results";
+import { diagnoseDevice, diagnosePlan } from "./diagnose";
+import { Check, copyToClipboard, createResultsDir, writeResults, type CheckResult, type RunInfo } from "./results";
 import { selfTest } from "./self-test";
+import { SafariKeeper } from "./safari-keeper";
 import { probe, sleep, waitFor, type Transport } from "./transport";
+import { SessionLostError } from "./webdriver";
 
 const root = resolve(__dirname, "..", "..");
 const authFile = join(root, "manual-results", ".auth", "devices.json");
@@ -46,6 +54,11 @@ Then:
   npm run devices:login                  sign in once in a browser window; the
                                          simulators reuse it (or sign in on
                                          each simulator when asked)
+  npm run devices -- --diagnose          first, or when taps fail: only the input
+                                         calibration and a short smoke on the
+                                         simulators (palette and a new note by
+                                         tap, ⌘K on the iPad); results.md on the
+                                         clipboard
   npm run devices                        run everything
 
 Options:
@@ -63,11 +76,52 @@ Options:
   --self-test        run every check on Playwright's emulated devices against a
                      local build and the fake GitHub (no simulators needed)
   --no-build         with --self-test: reuse the existing .next build
+  --cleanup <run id> remove a run's test notes left behind (e.g. 20261222-2218):
+                     finds the notes titled "Devices <run id> …" in your notebooks,
+                     stops their share links, moves them to the Trash and deletes
+                     them for good, and empties anything under that name from the
+                     Trash; in desktop Chromium with the saved sign-in (run
+                     devices:login first); asks first unless --yes; writes
+                     manual-results/devices-cleanup-<time>/
+  --diagnose         on the iPhone and iPad simulators (or --only iphone / ipad):
+                     sign in, find out which input reaches the page, open the
+                     palette and create (and delete) a note by tap, ⌘K on the
+                     iPad; writes manual-results/devices-diagnose-<time>/
   --help             this text
 
 The run creates two notes per device named "Devices <run id> …" (one with a
-tag and a share link), and removes them at the end: share link stopped, notes
-deleted and emptied from the Trash. It touches nothing else.`;
+tag and a share link), and removes them at the end: share link stopped (and
+checked to answer 404 from outside), notes deleted and emptied from the Trash,
+in desktop Chromium with the saved sign-in (on the simulator when there is
+none). It touches nothing else. If a run is cut short, --cleanup <run id>
+removes what it left. --diagnose creates
+one note per simulator and deletes it for good straight away.
+
+Every session starts with an input calibration: a transparent layer over the
+page records what a tap delivers, tried as touch actions, mouse actions,
+WebDriver element click and a click from script; the run uses what works and
+names it in results.md (e.g. "iphone input: touch actions at CSS px"). Checks
+that need a held press or a swipe report MANUAL where only clicks get through.
+Typing is calibrated next, on a text input and a contenteditable: WebDriver
+send keys, key actions, then insertText from script (marked synthetic), and
+Enter and Tab as key actions or dispatched from script; results.md names what
+each field kind uses ("iphone typing: …"), and every check that types checks
+the text landed, naming the method when it didn't.
+
+Then one short swipe on that layer, with a bounded wait: on iOS 26.5 a swipe
+sent through safaridriver can hang the session; if it does (or the page
+doesn't see a drag), the session is replaced once there and swipes are off for
+the run, so the swipe parts of 5.08, 5.09, 5.10 and 5.13 are MANUAL from the
+start ("iphone swipes: off (…)" in results.md).
+
+When Safari's session is lost (its window goes away, the session is gone, or
+a request gets no answer in time), the run quits it, starts a new one on the
+same simulator, signs it in and calibrates again, waits for the notebook to
+be back on the device (a new session can start with empty site data), and
+runs the check once more; lost twice, the check fails with both reasons and
+the next check gets a new session. results.md says how many sessions each
+simulator took and why ("iphone sessions: …"), and whether new sessions
+started with the first session's site data ("iphone site data: …").`;
 
 interface Options {
   url?: string;
@@ -76,15 +130,17 @@ interface Options {
   ipad?: string;
   avd?: string;
   checks?: string[];
+  cleanup?: string;
   yes: boolean;
   selfTest: boolean;
+  diagnose: boolean;
   build: boolean;
   login: boolean;
   help: boolean;
 }
 
 function parse(argv: string[]): Options {
-  const options: Options = { yes: false, selfTest: false, build: true, login: false, help: false };
+  const options: Options = { yes: false, selfTest: false, diagnose: false, build: true, login: false, help: false };
   for (let index = 0; index < argv.length; index++) {
     const arg = argv[index];
     const next = () => {
@@ -98,9 +154,11 @@ function parse(argv: string[]): Options {
     else if (arg === "--ipad") options.ipad = next();
     else if (arg === "--avd") options.avd = next();
     else if (arg === "--checks") options.checks = next().split(",").map((value) => value.trim());
+    else if (arg === "--cleanup") options.cleanup = next().trim();
     else if (arg === "--yes" || arg === "-y") options.yes = true;
     else if (arg === "--self-test") options.selfTest = true;
     else if (arg === "--no-build") options.build = false;
+    else if (arg === "--diagnose") options.diagnose = true;
     else if (arg === "--login") options.login = true;
     else if (arg === "--help" || arg === "-h") options.help = true;
     else throw new Error(`Unknown option ${arg} (see --help)`);
@@ -153,16 +211,28 @@ async function login(appUrl: string) {
   await page.goto(new URL("/notes", appUrl).href);
   log(`Sign in to ${appUrl} in the browser window that just opened (waiting up to 10 minutes)…`);
   const until = Date.now() + 600_000;
-  while (Date.now() < until) {
+  let lastReport = 0;
+  while (Date.now() < until && !page.isClosed()) {
     const signedIn = await page
       .evaluate(() => location.pathname.startsWith("/notes") && document.querySelector("[data-app-shell]") !== null)
       .catch(() => false);
     if (signedIn) break;
+    if (Date.now() - lastReport > 20_000) {
+      lastReport = Date.now();
+      const at = new URL(page.url());
+      log(`  …waiting; the window is at ${at.origin}${at.pathname}`);
+    }
     await sleep(1000);
   }
-  if (!(await page.evaluate(() => document.querySelector("[data-app-shell]") !== null).catch(() => false))) {
+  if (page.isClosed() || !(await page.evaluate(() => document.querySelector("[data-app-shell]") !== null).catch(() => false))) {
+    await browser.close().catch(() => undefined);
+    console.error(page.isClosed() ? "The browser window was closed before the sign-in finished; nothing saved." : "Not signed in within 10 minutes; nothing saved.");
+    process.exit(1);
+  }
+  const landedOn = new URL(page.url()).origin;
+  if (landedOn !== new URL(appUrl).origin) {
     await browser.close();
-    console.error("Not signed in within 10 minutes; nothing saved.");
+    console.error(`The sign-in came back to ${landedOn}, not ${new URL(appUrl).origin}: the deployment sends sign-ins to its NEXT_PUBLIC_APP_URL. Run this again with --url ${landedOn}`);
     process.exit(1);
   }
   mkdirSync(dirname(authFile), { recursive: true });
@@ -178,7 +248,14 @@ async function login(appUrl: string) {
  * and waiting until they have.
  */
 async function ensureSignedIn(transport: Transport, appUrl: string, device: string, inject: ((cookies: SessionCookie[]) => Promise<void>) | null) {
-  const signedIn = async () => !!(await probe(transport, "state").catch(() => null))?.signedIn;
+  const signedIn = async () =>
+    !!(
+      await probe(transport, "state").catch((error: unknown) => {
+        // A lost session never signs in: fail now, not after the 20-minute wait.
+        if (error instanceof SessionLostError) throw error;
+        return null;
+      })
+    )?.signedIn;
   const settle = () => waitFor(signedIn, (value) => value, 10_000, 500);
   await transport.goto(new URL("/notes", appUrl).href);
   if (await settle()) return "already signed in";
@@ -229,15 +306,11 @@ const androidManual = {
   install: "Install app is Chrome's own menu, which Playwright can't press: in Chrome's ⋮ menu tap Install app (or Add to Home screen), open it from the home screen, and check it opens offline (turn on airplane mode).",
 };
 
-async function realRun(options: Options, appUrl: string) {
-  const started = new Date();
-  const runId = runIdOf(started);
+/** The simulators to use, and what's missing, for the iOS part of a run. */
+async function iosTargets(options: Options) {
   const wants = (name: string) => !options.only || options.only.includes(name);
   const haveSimctl = process.platform === "darwin" && (await simctlAvailable());
   const haveSafariDriver = existsSync("/usr/bin/safaridriver");
-  const tools = androidTools();
-
-  // Prerequisites, one line each.
   const problems: string[] = [];
   let simulators: Simulator[] = [];
   if (wants("iphone") || wants("ipad")) {
@@ -249,6 +322,114 @@ async function realRun(options: Options, appUrl: string) {
   const ipad = haveSimctl && wants("ipad") ? chooseSimulator(simulators, "iPad", options.ipad) : null;
   if (haveSimctl && haveSafariDriver && wants("iphone") && !iphone) problems.push(`iOS: no iPhone simulator${options.iphone ? ` named ${options.iphone}` : ""} (Xcode → Window → Devices and Simulators).`);
   if (haveSimctl && haveSafariDriver && wants("ipad") && !ipad) problems.push(`iPadOS: no iPad simulator${options.ipad ? ` named ${options.ipad}` : ""}.`);
+  return { iphone, ipad, problems };
+}
+
+/**
+ * Boots the simulator, starts Safari under automation, signs it in, and runs
+ * `body`; closes the session (and shuts down a simulator it booted) after.
+ */
+async function onSimulator(
+  driver: SafariDriver,
+  simulator: Simulator,
+  form: "phone" | "tablet",
+  appUrl: string,
+  environment: string[],
+  body: (transport: SafariTransport, slug: string, keeper: SafariKeeper) => Promise<void>,
+) {
+  log(`\n${simulator.name} (iOS ${simulator.os})`);
+  const booted = await bootSimulator(simulator, log);
+  const transport = new SafariTransport(driver, simulator, log);
+  const slug = form === "phone" ? "iphone" : "ipad";
+  try {
+    await transport.open();
+    const keeper = new SafariKeeper(transport, slug, environment, () =>
+      ensureSignedIn(transport, appUrl, `the ${simulator.name} simulator`, async (cookies) => {
+        transport.cookies = cookies;
+        await transport.addCookies(cookies);
+      }),
+    log);
+    log(`  ${await keeper.signIn()}`);
+    const state = await probe(transport, "state");
+    environment.push(`${slug}: ${simulator.name}, iOS ${simulator.os}, Safari (${state.userAgent.match(/Version\/[\d.]+/)?.[0] ?? "version unknown"}), viewport ${state.viewport.innerWidth}×${state.viewport.innerHeight} @${state.viewport.dpr}x, driven by safaridriver`);
+    await body(transport, slug, keeper);
+  } finally {
+    await transport.close();
+    // Rotation goes to the frontmost Simulator window: the next simulator's must be the only one.
+    if (booted) await shutdownSimulator(simulator);
+  }
+}
+
+const startFailure = (device: string, error: unknown): CheckResult => ({
+  id: "5.00",
+  title: "Start",
+  device,
+  status: "FAIL",
+  reason: null,
+  steps: [{ ok: false, text: error instanceof Error ? error.message.split("\n")[0] : String(error) }],
+  screenshots: [],
+});
+
+/** `--diagnose`: the input calibration and a short smoke of the app flows, on the simulators only. */
+async function diagnose(options: Options, appUrl: string) {
+  const started = new Date();
+  const runId = runIdOf(started);
+  if (options.only?.includes("android")) console.error("✗ --diagnose runs on the iOS simulators only; leaving Android out.");
+  const { iphone, ipad, problems } = await iosTargets({ ...options, only: options.only?.filter((name) => name !== "android") ?? ["iphone", "ipad"] });
+  for (const problem of problems) console.error(`✗ ${problem}`);
+  const targets = [iphone && ([iphone, "phone"] as const), ipad && ([ipad, "tablet"] as const)].filter((entry) => !!entry);
+  if (targets.length === 0) {
+    console.error("Nothing to run on.");
+    process.exit(1);
+  }
+  log(`App: ${appUrl}\nRun id: ${runId}\nDiagnose on: ${targets.map(([simulator]) => simulator.name).join(", ")}`);
+  await confirm(
+    targets.flatMap(([, form]) => diagnosePlan(runId, form === "phone" ? "iphone" : "ipad")),
+    options,
+  );
+  const dir = createResultsDir(root, started, "devices-diagnose");
+  const results: CheckResult[] = [];
+  const environment: string[] = [];
+  const report: string[] = [];
+  const driver = await SafariDriver.start(Number(process.env.DEVICES_SAFARIDRIVER_PORT ?? 4444));
+  try {
+    for (const [simulator, form] of targets) {
+      const name = `${simulator.name} (iOS ${simulator.os}), Safari`;
+      try {
+        await onSimulator(driver, simulator, form, appUrl, environment, async (transport, slug) => {
+          const outcome = await diagnoseDevice(transport, { name, slug, form }, { id: runId, dir, appUrl }, log);
+          results.push(...outcome.results);
+          if (outcome.calibration) {
+            environment.push(`${slug} input: ${outcome.calibration.summary}`);
+          }
+          if (outcome.typing) {
+            environment.push(`${slug} typing: ${outcome.typing.summary}`);
+            environment.push(`${slug} typing tried: ${outcome.typing.lines.join(" | ")}`);
+          }
+          report.push(`${slug}: ${outcome.summary.join("; ")}`);
+        });
+      } catch (error) {
+        console.error(`  ${error instanceof Error ? error.message : String(error)}`);
+        results.push(startFailure(name, error));
+        report.push(`${form === "phone" ? "iphone" : "ipad"}: didn't start (${error instanceof Error ? error.message.split("\n")[0] : String(error)})`);
+      }
+    }
+  } finally {
+    driver.stop();
+  }
+  log("\nDiagnose:");
+  for (const line of report) log(`  ${line}`);
+  finish(dir, { app: appUrl, environment, kind: "devices-diagnose", title: "gh-notepad phone checks diagnose" }, results, started);
+}
+
+async function realRun(options: Options, appUrl: string) {
+  const started = new Date();
+  const runId = runIdOf(started);
+  const wants = (name: string) => !options.only || options.only.includes(name);
+  const tools = androidTools();
+
+  // Prerequisites, one line each.
+  const { iphone, ipad, problems } = await iosTargets(options);
   if (wants("android") && !tools) problems.push("Android: no SDK found (ANDROID_HOME, ~/Library/Android/sdk) with platform-tools/adb and emulator/emulator: install Android Studio, or pass --only iphone,ipad.");
   const targets = [iphone && "iphone", ipad && "ipad", wants("android") && tools && "android"].filter(Boolean) as string[];
   for (const problem of problems) console.error(`✗ ${problem}`);
@@ -270,6 +451,12 @@ async function realRun(options: Options, appUrl: string) {
 
   const results: CheckResult[] = [];
   const environment: string[] = [];
+  const cleanupBrowser = cleanupBrowserFor(appUrl);
+  environment.push(
+    cleanupBrowser
+      ? `clean-up: desktop Chromium (Playwright) with the saved sign-in (${authFile})`
+      : "clean-up: on each device (no saved sign-in for desktop Chromium: npm run devices:login)",
+  );
   let driver: SafariDriver | null = null;
   try {
     for (const [simulator, form] of [
@@ -278,35 +465,29 @@ async function realRun(options: Options, appUrl: string) {
     ] as const) {
       if (!simulator) continue;
       driver ??= await SafariDriver.start(Number(process.env.DEVICES_SAFARIDRIVER_PORT ?? 4444));
-      log(`\n${simulator.name} (iOS ${simulator.os})`);
-      const booted = await bootSimulator(simulator, log);
-      const transport = new SafariTransport(driver, simulator, log);
-      const slug = form === "phone" ? "iphone" : "ipad";
+      const name = `${simulator.name} (iOS ${simulator.os}), Safari`;
       try {
-        await transport.open();
-        const how = await ensureSignedIn(transport, appUrl, `the ${simulator.name} simulator`, async (cookies) => {
-          transport.cookies = cookies;
-          await transport.addCookies(cookies);
+        await onSimulator(driver, simulator, form, appUrl, environment, async (transport, slug, keeper) => {
+          try {
+            await keeper.start();
+            const profile: DeviceProfile = {
+              name,
+              slug,
+              platform: "ios",
+              form,
+              large: form === "tablet" || /Pro Max|Plus/.test(simulator.name),
+              manual: iosManual,
+            };
+            results.push(...(await new DeviceChecks(transport, profile, run, log, options.checks ?? null, keeper, cleanupBrowser).runAll()));
+          } finally {
+            environment.push(keeper.summary());
+            const siteData = keeper.siteData();
+            if (siteData) environment.push(siteData);
+          }
         });
-        log(`  ${how}`);
-        const state = await probe(transport, "state");
-        environment.push(`${form === "phone" ? "iphone" : "ipad"}: ${simulator.name}, iOS ${simulator.os}, Safari (${state.userAgent.match(/Version\/[\d.]+/)?.[0] ?? "version unknown"}), viewport ${state.viewport.innerWidth}×${state.viewport.innerHeight} @${state.viewport.dpr}x, driven by safaridriver`);
-        const profile: DeviceProfile = {
-          name: `${simulator.name} (iOS ${simulator.os}), Safari`,
-          slug,
-          platform: "ios",
-          form,
-          large: form === "tablet" || /Pro Max|Plus/.test(simulator.name),
-          manual: iosManual,
-        };
-        results.push(...(await new DeviceChecks(transport, profile, run, log, options.checks ?? null).runAll()));
       } catch (error) {
         console.error(`  ${error instanceof Error ? error.message : String(error)}`);
-        results.push({ id: "5.00", title: "Start", device: `${simulator.name} (iOS ${simulator.os}), Safari`, status: "FAIL", reason: null, steps: [{ ok: false, text: error instanceof Error ? error.message.split("\n")[0] : String(error) }], screenshots: [] });
-      } finally {
-        await transport.close();
-        // Rotation goes to the frontmost Simulator window: the next simulator's must be the only one.
-        if (booted) await shutdownSimulator(simulator);
+        results.push(startFailure(name, error));
       }
     }
   } finally {
@@ -329,11 +510,12 @@ async function realRun(options: Options, appUrl: string) {
       log(`  ${how}`);
       const state = await probe(transport, "state");
       environment.push(`android: ${name}, viewport ${state.viewport.innerWidth}×${state.viewport.innerHeight} @${state.viewport.dpr}x, driven by Playwright _android`);
+      await calibrateSession(transport, "android", environment, log);
       const profile: DeviceProfile = { name, slug: "android", platform: "android", form: "phone", large: false, manual: androidManual };
-      results.push(...(await new DeviceChecks(transport, profile, run, log, options.checks ?? null).runAll()));
+      results.push(...(await new DeviceChecks(transport, profile, run, log, options.checks ?? null, null, cleanupBrowser).runAll()));
     } catch (error) {
       console.error(`  ${error instanceof Error ? error.message : String(error)}`);
-      results.push({ id: "5.00", title: "Start", device: emulator?.name || "Android emulator", status: "FAIL", reason: null, steps: [{ ok: false, text: error instanceof Error ? error.message.split("\n")[0] : String(error) }], screenshots: [] });
+      results.push(startFailure(emulator?.name || "Android emulator", error));
     } finally {
       await emulator?.restoreSettings().catch(() => undefined);
       await emulator?.close();
@@ -342,7 +524,83 @@ async function realRun(options: Options, appUrl: string) {
   finish(run.dir, { app: appUrl, environment }, results, started);
 }
 
-function finish(dir: string, info: { app: string; environment: string[] }, results: CheckResult[], started: Date) {
+/** Opens desktop Chromium with the saved sign-in for the clean-up, or null when there is no saved sign-in (or no Chromium). */
+function cleanupBrowserFor(appUrl: string): (() => Promise<CleanupBrowser>) | null {
+  if (savedCookies(appUrl).length === 0 || !existsSync(chromium.executablePath())) return null;
+  return () => openCleanupBrowser(appUrl, authFile);
+}
+
+/**
+ * `--cleanup <run id>`: a run's test notes, found by their title prefix
+ * "Devices <run id> " in desktop Chromium with the saved sign-in, removed as 5.99
+ * removes them (cleanup.ts), then anything left in the Trash under the prefix.
+ */
+async function cleanupRun(options: Options, appUrl: string, runId: string) {
+  if (!/^\d{8}-\d{4}$/.test(runId)) {
+    console.error(`✗ --cleanup takes a run id like 20261222-2218 (the "Run id" a run prints, and its notes' titles carry), not ${JSON.stringify(runId)}.`);
+    process.exit(1);
+  }
+  const open = cleanupBrowserFor(appUrl);
+  if (!open) {
+    console.error(
+      savedCookies(appUrl).length === 0
+        ? `✗ No saved sign-in for ${appUrl}: run \`npm run devices:login\` first.`
+        : "✗ Playwright's Chromium isn't installed: run `npx playwright install chromium` first.",
+    );
+    process.exit(1);
+  }
+  const prefix = `Devices ${runId} `;
+  const started = new Date();
+  log(`App: ${appUrl}\nClean-up of run ${runId}: notes titled "${prefix}…", in desktop Chromium with the saved sign-in`);
+  const browser = await open();
+  const check = new Check("5.99", `Clean up test data of run ${runId}`, browser.label);
+  try {
+    const notes = await browser.findNotes(prefix);
+    const trashed = await browser.trashedNames(prefix);
+    if (notes.length === 0 && trashed.length === 0) {
+      log(`Nothing titled "${prefix}…" in your notebooks or the Trash.`);
+      check.info(`nothing titled "${prefix}…" in the notebooks or the Trash`);
+    } else {
+      log("\nFound:");
+      for (const note of notes) log(`  - "${note.title}" (${note.route})`);
+      for (const name of trashed) log(`  - "${name}" in the Trash`);
+      if (!options.yes) {
+        const prompt = createInterface({ input: process.stdin, output: process.stdout });
+        const answer = (await prompt.question("Stop their share links and delete them for good? [y/N] ")).trim().toLowerCase();
+        prompt.close();
+        if (answer !== "y" && answer !== "yes") {
+          log("Stopped; nothing was removed.");
+          return;
+        }
+      }
+      for (const note of notes) check.info(`found "${note.title}" at ${note.route}`);
+      await removeRunNotes(browser, notes, check);
+      // Left in the Trash by a clean-up cut short (and the ones above, should their deletion not have taken).
+      for (const name of await browser.trashedNames(prefix)) {
+        try {
+          check.expect(await browser.app.deleteForever(name), `"${name}" deleted from the Trash for good`);
+        } catch (error) {
+          check.fail(`couldn't delete "${name}" from the Trash: ${error instanceof Error ? error.message.split("\n")[0] : String(error)}; delete it by hand`);
+        }
+      }
+      const left = [...(await browser.findNotes(prefix)).map((note) => `"${note.title}"`), ...(await browser.trashedNames(prefix)).map((name) => `"${name}" (Trash)`)];
+      check.expect(left.length === 0, `left titled "${prefix}…": ${left.length ? left.join(", ") : "nothing"}`);
+      // The deletions sync in the background; give them a moment before the browser closes.
+      await sleep(5000);
+    }
+  } catch (error) {
+    check.fail(`error: ${error instanceof Error ? error.message.split("\n")[0] : String(error)}`);
+  } finally {
+    await browser.close().catch(() => undefined);
+  }
+  const result = check.result();
+  log(`\n${result.status}`);
+  for (const step of result.steps) log(`  ${step.ok === true ? "ok" : step.ok === false ? "FAIL" : "info"}: ${step.text}`);
+  const dir = createResultsDir(root, started, "devices-cleanup");
+  finish(dir, { app: appUrl, environment: [`clean-up of run ${runId}: desktop Chromium (Playwright) with the saved sign-in (${authFile})`], kind: "devices-cleanup", title: "gh-notepad phone checks clean-up" }, [result], started);
+}
+
+function finish(dir: string, info: RunInfo, results: CheckResult[], started: Date) {
   const markdown = writeResults(root, dir, info, results, started);
   const failed = results.filter((result) => result.status === "FAIL").length;
   log(`\nResults: ${join(dir, "results.md")}`);
@@ -370,6 +628,14 @@ async function main() {
   }
   if (options.login) {
     await login(appUrl);
+    return;
+  }
+  if (options.cleanup !== undefined) {
+    await cleanupRun(options, appUrl, options.cleanup);
+    return;
+  }
+  if (options.diagnose) {
+    await diagnose(options, appUrl);
     return;
   }
   await realRun(options, appUrl);

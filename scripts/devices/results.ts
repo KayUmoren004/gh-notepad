@@ -1,7 +1,8 @@
 /**
  * The run's results, in the shared format (`results.md` for people and the
  * maintainer, `results.json` the same data structurally), and the folder they
- * and the screenshots go in: `manual-results/devices-<YYYYMMDD-HHMMSS>/`.
+ * and the screenshots go in: `manual-results/devices-<YYYYMMDD-HHMMSS>/`
+ * (`devices-diagnose-…` for `--diagnose`).
  */
 import { execFileSync, spawnSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -78,6 +79,10 @@ export class Check {
 export interface RunInfo {
   app: string;
   environment: string[];
+  /** "devices" (default) or "devices-diagnose". */
+  kind?: string;
+  /** The heading (default: the phone checks'). */
+  title?: string;
 }
 
 function stamp(date: Date) {
@@ -85,8 +90,8 @@ function stamp(date: Date) {
   return `${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}-${pad(date.getHours())}${pad(date.getMinutes())}${pad(date.getSeconds())}`;
 }
 
-export function createResultsDir(root: string, now = new Date()) {
-  const dir = join(root, "manual-results", `devices-${stamp(now)}`);
+export function createResultsDir(root: string, now = new Date(), prefix = "devices") {
+  const dir = join(root, "manual-results", `${prefix}-${stamp(now)}`);
   mkdirSync(dir, { recursive: true });
   return dir;
 }
@@ -106,9 +111,9 @@ function localDate(date: Date) {
 
 export function writeResults(root: string, dir: string, info: RunInfo, results: CheckResult[], started: Date) {
   const lines = [
-    "# gh-notepad phone checks results",
+    `# ${info.title ?? "gh-notepad phone checks results"}`,
     "",
-    "kind: devices",
+    `kind: ${info.kind ?? "devices"}`,
     `app: ${info.app}`,
     `date: ${localDate(started)}`,
     `checkout: ${checkoutSha(root)}`,
@@ -140,7 +145,7 @@ export function writeResults(root: string, dir: string, info: RunInfo, results: 
     join(dir, "results.json"),
     `${JSON.stringify(
       {
-        kind: "devices",
+        kind: info.kind ?? "devices",
         app: info.app,
         date: started.toISOString(),
         checkout: checkoutSha(root),

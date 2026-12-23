@@ -25,9 +25,10 @@ import {
   treeRowButton,
   treeRowOf,
 } from "./app-flows";
+import { removeRunNotes, type CleanupBrowser, type CleanupTarget } from "./cleanup";
 import type { Spec, TapRecord } from "./probes";
 import { Check, type CheckResult } from "./results";
-import { probe, sleep, tapOn, waitFor, waitForGone, waitForSpec, type Transport } from "./transport";
+import { ensureFocus, probe, sleep, tapOn, typeChecked, waitFor, waitForGone, waitForSpec, type SessionKeeper, type Transport } from "./transport";
 
 /** The thresholds, in one place. */
 export const thresholds = {
@@ -84,7 +85,8 @@ interface Data {
   longTitle: string;
   tag: string;
   shareLink: string | null;
-  created: string[];
+  /** The notes made, by the route they opened at: clean-up finds them by that, whatever their title became. */
+  created: { title: string; route: string }[];
 }
 
 const hex = (color: string) => {
@@ -94,6 +96,8 @@ const hex = (color: string) => {
 const transparent = (value: string) => value === "transparent" || /^rgba\(\s*0,\s*0,\s*0,\s*0\s*\)$/.test(value);
 const px = (value: string | null | undefined) => (value ? parseFloat(value) : NaN);
 const scaleOf = (value: string | undefined) => (!value || value === "none" ? 1 : parseFloat(value.split(" ")[0]));
+/** Why a check that needs a held press or a swipe hands it to a person (the transport's `gestures` is false). */
+const noGestures = "only clicks reach the page on this device (see the input calibration in the header), so a finger can't be held or dragged";
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error)).split("\n")[0].slice(0, 300);
 
 function translateX(value: string) {
@@ -137,10 +141,32 @@ export class DeviceChecks {
     readonly log: (line: string) => void,
     /** Only these checks (test data and clean-up always run). */
     readonly only: string[] | null = null,
+    /** Replaces a lost browser session (Safari); without one, a lost session fails the checks after it. */
+    readonly keeper: SessionKeeper | null = null,
+    /**
+     * Opens the browser 5.99 cleans up in (desktop Chromium with the saved sign-in,
+     * cleanup.ts); without one, or if it won't open, the clean-up runs on the device.
+     */
+    readonly cleanupBrowser: (() => Promise<CleanupBrowser>) | null = null,
   ) {
     this.app = new App(t, run.appUrl);
     const prefix = `Devices ${run.id} ${device.slug}`;
     this.data = { noteTitle: `${prefix} note`, longTitle: `${prefix} long`, tag: `devices-${run.id}`, shareLink: null, created: [] };
+  }
+
+  /** Whether held presses and swipes reach the page (see calibrate.ts). */
+  private get gestures() {
+    return this.t.gestures !== false;
+  }
+
+  /** Whether swipes can be sent: gestures reach the page and no swipe has hung the session (ios.ts). */
+  private get swipes() {
+    return this.gestures && this.t.swipes !== false;
+  }
+
+  /** Why a swipe is handed to a person. */
+  private get noSwipes() {
+    return this.gestures ? `swipes are off on this device (${this.t.swipesOff ?? "a swipe never returned"})` : noGestures;
   }
 
   /** What this device will create and remove, for the confirmation. */
@@ -154,16 +180,99 @@ export class DeviceChecks {
     if (await this.t.screenshot(path).catch(() => false)) check.screenshots.push(path);
   }
 
-  /** Runs one check, turning a harness error into a FAIL step with a screenshot. */
-  private async check(id: string, title: string, body: (check: Check) => Promise<void>) {
-    const check = new Check(id, title, this.device.name);
+  /** Why the browser session was lost (it awaits a new one before the next check), or null. */
+  private lostSession: string | null = null;
+
+  /**
+   * A working session for the next check: a new one if the last was lost. Returns
+   * why there is none (`unavailable`), and whether a new session was started.
+   */
+  private async sessionReady(id: string): Promise<{ unavailable: string | null; renewed: boolean }> {
+    if (!this.keeper || !this.lostSession) return { unavailable: null, renewed: false };
+    try {
+      await this.keeper.recover(`during ${this.lostSession}`);
+      this.lostSession = null;
+      return { unavailable: null, renewed: true };
+    } catch (error) {
+      return { unavailable: `no working Safari session for ${id}: ${message(error)}`, renewed: false };
+    }
+  }
+
+  /**
+   * After a new browser session (a recovery, or 5.13's restart for Reduce Motion):
+   * a new session may start with empty site data, so the app has to sync the
+   * notebook again before the test notes exist on the device. Waits, bounded, until
+   * it has: the test note opens by its route and reads Synced (before the test data
+   * exists: until the tree shows a row). Records how long it took; returns whether
+   * the notebook was back.
+   */
+  private async awaitNotebook(check: Check, after: string, timeoutMs = 90_000) {
+    const started = Date.now();
+    const seconds = () => Math.round((Date.now() - started) / 1000);
+    const testNote = this.data.created.find((note) => note.title === this.data.noteTitle);
+    try {
+      if (testNote) {
+        await this.app.openNoteAt(testNote.route, timeoutMs);
+        const synced = await this.app.waitSynced(Math.max(5000, timeoutMs - (Date.now() - started)));
+        check.info(`${after}: ${synced ? `the test note opened and read Synced after ${seconds()} s` : `the test note opened but didn't read Synced within ${seconds()} s`}`);
+        return synced;
+      }
+      await this.app.home();
+      const row = await waitForSpec(this.t, treeRowButton, Math.max(5000, timeoutMs - (Date.now() - started)));
+      check.info(`${after}: ${row ? `the notebook showed in the tree after ${seconds()} s` : `the tree showed no notes within ${seconds()} s`}`);
+      return !!row;
+    } catch (error) {
+      if (this.keeper?.lost()) throw error;
+      check.info(`${after}: the notebook wasn't back within ${seconds()} s (${message(error)})`);
+      return false;
+    }
+  }
+
+  /**
+   * Runs one check, turning a harness error into a FAIL step with a screenshot.
+   * With a session keeper: a check during which the session was lost (gone, or
+   * stuck on a request) is run once more on a new session; lost again, it FAILs
+   * with both reasons, and the next check gets a new session all the same.
+   */
+  private async check(id: string, title: string, body: (check: Check) => Promise<void>, options: { needsDevice?: boolean } = {}) {
+    const needsDevice = options.needsDevice ?? true;
+    let check = new Check(id, title, this.device.name);
     if (this.only && !this.only.includes(id) && id !== "5.00" && id !== "5.99") return check;
     this.log(`  ${id} ${title}`);
-    try {
-      await body(check);
-    } catch (error) {
-      check.fail(`error: ${message(error)}`);
-      await this.shot(check, "error");
+    let firstLoss: string | null = null;
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      check = new Check(id, title, this.device.name);
+      if (needsDevice) {
+        const { unavailable, renewed } = await this.sessionReady(id);
+        if (unavailable) {
+          check.fail(unavailable);
+          break;
+        }
+        if (firstLoss) check.info(`Safari's session was lost during the first attempt (${firstLoss}); this is the retry on a new session`);
+        if (renewed) await this.awaitNotebook(check, "new session").catch(() => undefined);
+      }
+      let failure: unknown = null;
+      try {
+        await body(check);
+      } catch (error) {
+        failure = error;
+      }
+      const lost = needsDevice ? (this.keeper?.lost() ?? null) : null;
+      if (lost) {
+        this.lostSession = `${id} (${lost})`;
+        if (attempt === 1) {
+          firstLoss = lost;
+          continue;
+        }
+        check.fail(`Safari's session was lost twice: ${firstLoss}, then ${lost}`);
+        await this.shot(check, "error");
+        break;
+      }
+      if (failure) {
+        check.fail(`error: ${message(failure)}`);
+        await this.shot(check, "error");
+      }
+      break;
     }
     const result = check.result();
     this.results.push(result);
@@ -193,21 +302,65 @@ export class DeviceChecks {
     await this.check("5.14", "Tablet with a hardware keyboard", (check) => this.hardwareKeyboard(check));
     await this.check("5.15", "Installed app offline", (check) => this.offline(check));
     await this.check("5.16", "Older phone", (check) => this.olderPhone(check));
-    await this.check("5.99", "Clean up test data", (check) => this.cleanup(check));
+    // Through desktop Chromium where there is one: the device's session needn't work for it.
+    await this.check("5.99", "Clean up test data", (check) => this.cleanup(check), { needsDevice: !this.cleanupBrowser });
     return this.results;
   }
 
   // ------------------------------------------------------------------ data
 
+  /** A note from the sidebar, kept for clean-up by its route as soon as it opens (even if typing into it then fails). */
+  private async createNote(title: string, body: string) {
+    try {
+      await this.app.createNote(title, body);
+    } finally {
+      if (this.app.lastCreated) this.data.created.push({ title, route: this.app.lastCreated });
+    }
+  }
+
+  /** The tag's chip on the open note. */
+  private get chip(): Spec {
+    return { role: "button", name: `Remove tag ${this.data.tag}`, within: { role: "group", name: "Tags" } };
+  }
+
+  /** What the open note's Tags group holds, for a message: "chips: Remove tag a, Remove tag b (hidden: …)". */
+  private async chipsText() {
+    const chips = await probe(this.t, "tagChips");
+    if (!chips.group) return "no Tags group on the page";
+    if (chips.chips.length === 0) return "the note shows no tags";
+    return `chips: ${chips.chips.map((chip) => `${chip.name || "(unnamed)"}${chip.visible ? "" : ` (not visible: ${chip.why ?? "hidden"})`}`).join(", ")}`;
+  }
+
+  /**
+   * Before a retry of the test data on a new session: takes down what the lost
+   * attempt made (its share link, its notes), so the notes' titles stay unique.
+   */
+  private async discardLostAttempt(check: Check) {
+    const testNote = this.data.created.find((note) => note.title === this.data.noteTitle);
+    if (this.data.shareLink && testNote) {
+      await this.app.openNoteAt(testNote.route);
+      check.info(`the lost attempt's share link: ${(await this.app.stopSharing()) ? "stopped" : "couldn't be stopped (clean-up tries again)"}`);
+      this.data.shareLink = null;
+    }
+    for (const note of this.data.created.splice(0)) {
+      try {
+        const removed = await this.app.removeNote(note.route);
+        check.info(`removed "${note.title}" (${note.route}), made by the attempt that lost its session${removed.deleted ? "" : "; still in the Trash"}`);
+      } catch (error) {
+        this.data.created.push(note);
+        check.info(`couldn't remove "${note.title}" (${note.route}) made by the lost attempt (${message(error)}); clean-up tries again`);
+      }
+    }
+  }
+
   private async setup(check: Check) {
     const { noteTitle, longTitle, tag } = this.data;
-    await this.app.createNote(noteTitle, "Checked on a phone by scripts/devices.");
-    this.data.created.push(noteTitle);
+    if (this.data.created.length > 0) await this.discardLostAttempt(check);
+    await this.createNote(noteTitle, "Checked on a phone by scripts/devices.");
     check.ok(`created "${noteTitle}"`);
     await this.app.addTag(tag);
     check.ok(`tagged it ${tag}`);
-    await this.app.createNote(longTitle, "");
-    this.data.created.push(longTitle);
+    await this.createNote(longTitle, "");
     const lines = Array.from({ length: 80 }, (_, index) => `Line ${index + 1} of a long note, long enough to scroll past the keyboard.`);
     await probe(this.t, "pasteText", bodyField, lines.join("\n"));
     const text = await probe(this.t, "value", bodyField);
@@ -215,34 +368,81 @@ export class DeviceChecks {
     const synced = await this.app.waitSynced();
     check.expect(synced, synced ? "synced" : "didn't reach Synced within 45 s");
     await this.app.openNote(noteTitle);
+    // The tag went on just before the next note was made (a navigation): the app keeps such an edit.
+    const kept = !!(await waitForSpec(this.t, this.chip, 3000));
+    if (!check.expect(kept, `the tag was still on "${noteTitle}" after making the next note straight after tagging it (${kept ? "chip showing" : await this.chipsText()})`)) {
+      // Put it back, with time to settle, so the checks that measure the chip can.
+      await this.app.addTag(tag);
+      await sleep(2000);
+      check.info(`tagged it ${tag} again for the checks that follow`);
+    }
     await this.app.waitSynced();
     this.data.shareLink = await this.app.createShareLink();
     check.ok(`share link created (${new URL(this.data.shareLink).pathname.replace(/[A-Za-z0-9_-]{8,}$/, "…")})`);
   }
 
+  /**
+   * The test data's removal (cleanup.ts): through desktop Chromium with the saved
+   * sign-in where there is one, else on the device. The notes are found by the
+   * routes they opened at, so an owner's note with the same title is never touched.
+   */
   private async cleanup(check: Check) {
-    const { noteTitle, created } = this.data;
-    if (this.data.shareLink) {
-      await this.app.openNote(noteTitle);
-      check.expect(await this.app.stopSharing(), "stopped sharing the test note");
-      const status = await this.t
-        .execute(`return fetch(${JSON.stringify(this.data.shareLink)}, { credentials: "omit", cache: "no-store" }).then((r) => r.status);`)
-        .catch(() => null);
-      check.expect(status === 404 || status === 410, `the share link now answers ${status ?? "nothing"}`);
-    }
-    for (const title of created) {
+    const { noteTitle, created, shareLink } = this.data;
+    const notes = created.map((note) => ({ ...note, shareLink: note.title === noteTitle ? shareLink : null }));
+    let browser: CleanupBrowser | null = null;
+    if (this.cleanupBrowser) {
+      if (notes.length === 0) {
+        check.info("no test notes were made: nothing to remove");
+        return;
+      }
+      // The device's edits go first: one still on its way after the deletions could bring a note back.
+      if (!this.keeper?.lost()) {
+        const pending = await this.deviceSynced();
+        if (pending) check.info(pending);
+      }
       try {
-        await this.app.openNote(title);
-        await this.app.deleteOpenNote(title === noteTitle ? () => this.measureToast() : undefined);
-        check.ok(`"${title}" moved to the Trash`);
-        await sleep(1500);
-        check.expect(await this.app.deleteForever(title), `"${title}" deleted from the Trash for good`);
+        browser = await this.cleanupBrowser();
+        check.info(`clean-up in ${browser.label}`);
       } catch (error) {
-        check.fail(`couldn't remove "${title}": ${message(error)}; delete it by hand`);
+        check.info(`desktop Chromium didn't open for the clean-up (${message(error)}): cleaning up on the device`);
+        if (this.keeper?.lost()) {
+          const { unavailable } = await this.sessionReady("5.99");
+          if (unavailable) {
+            check.fail(`${unavailable}; delete by hand: ${notes.map((note) => `"${note.title}"`).join(", ")}`);
+            return;
+          }
+        }
+      }
+    } else check.info("clean-up on the device: no saved sign-in for desktop Chromium (npm run devices:login)");
+    try {
+      const target: CleanupTarget = browser ?? {
+        label: this.device.name,
+        app: this.app,
+        publicStatus: async (link) =>
+          (await this.t
+            .execute(`return fetch(${JSON.stringify(link)}, { credentials: "omit", cache: "no-store" }).then((r) => r.status);`)
+            .catch(() => null)) as number | null,
+      };
+      // The Undo toast is measured against the device's insets (5.06): only on the device's own clean-up.
+      await removeRunNotes(target, notes, check, browser ? {} : { toastFor: noteTitle, onToast: () => this.measureToast() });
+      // The deletions sync in the background; give them a moment before the browser closes.
+      await sleep(5000);
+    } finally {
+      await browser?.close().catch(() => undefined);
+    }
+  }
+
+  /** Before the clean-up elsewhere: waits (bounded) until the test notes read Synced on the device. Returns a line when they didn't, or null. */
+  private async deviceSynced() {
+    for (const note of this.data.created) {
+      try {
+        await this.app.openNoteAt(note.route);
+        if (!(await this.app.waitSynced(30_000))) return `"${note.title}" didn't read Synced on the device within 30 s before the clean-up`;
+      } catch (error) {
+        return `couldn't check "${note.title}" is synced on the device before the clean-up (${message(error)})`;
       }
     }
-    // The deletions sync in the background; give them a moment before the browser closes.
-    await sleep(5000);
+    return null;
   }
 
   /** Waits until an element stops moving (a sheet or toast finishing its entrance). */
@@ -289,6 +489,9 @@ export class DeviceChecks {
     }
     await tapOn(this.t, spec);
     await sleep(700);
+    const how = await ensureFocus(this.t, spec, 0);
+    if (how !== "tap") await sleep(700);
+    if (how !== "tap") check.info(`${label}: the tap didn't focus it; ${how ? `focused by ${how}, so the zoom reading below follows that, not a finger` : "nothing focused it"}`);
     const focused = await probe(this.t, "focused");
     const style = await probe(this.t, "styles", spec, ["font-size"]);
     const fontSize = px(style?.["font-size"] ?? focused.fontSize);
@@ -356,12 +559,14 @@ export class DeviceChecks {
       else check.expect(transparent(style["-webkit-tap-highlight-color"]), `${label}: -webkit-tap-highlight-color ${style["-webkit-tap-highlight-color"]}`);
     }
     await this.app.openNote(this.data.noteTitle);
+    // The chip renders with the note, in its Tags group (on a tablet too): waited for, not read once.
+    await waitForSpec(this.t, this.chip, 5000);
     for (const [label, spec] of [
       ["toolbar button (More)", moreButton],
-      ["chip (tag)", { role: "button", name: `Remove tag ${this.data.tag}` }],
+      ["chip (tag)", this.chip],
     ] as [string, Spec][]) {
       const style = await probe(this.t, "styles", spec, ["-webkit-tap-highlight-color"]);
-      if (!style) check.fail(`${label}: not found`);
+      if (!style) check.fail(`${label}: not found${spec === this.chip ? ` ("Remove tag ${this.data.tag}" in the note's Tags group; ${await this.chipsText()})` : ""}`);
       else check.expect(transparent(style["-webkit-tap-highlight-color"]), `${label}: -webkit-tap-highlight-color ${style["-webkit-tap-highlight-color"]}`);
     }
 
@@ -411,6 +616,10 @@ export class DeviceChecks {
     await this.app.openNote(this.data.noteTitle);
     const transition = await probe(this.t, "styles", richTextToggle, ["transition-property", "transition-duration", "-webkit-touch-callout"]);
     check.info(`pressable "Rich text" button: transition ${transition?.["transition-property"]} over ${transition?.["transition-duration"]}`);
+    if (!this.gestures) {
+      check.manual(`${noGestures}: in a note, press and hold "Rich text": it shrinks a little (scale ${thresholds.pressScale}) while held and comes back on release.`);
+      return;
+    }
     const record = await this.pressed(richTextToggle);
     const held = pressedState(record);
     check.expect(
@@ -428,6 +637,7 @@ export class DeviceChecks {
     for (const [label, spec] of [["toolbar button (Rich text)", richTextToggle]] as [string, Spec][]) {
       const action = await probe(this.t, "styles", spec, ["touch-action"]);
       check.expect(action?.["touch-action"] === "manipulation", `${label}: touch-action ${action?.["touch-action"]}`);
+      if (!this.gestures) continue;
       await probe(this.t, "armTap", spec, [], [], 0);
       await tapOn(this.t, spec, { holdMs: 40 });
       await sleep(500);
@@ -447,9 +657,12 @@ export class DeviceChecks {
     await tapOn(this.t, spec, { holdMs: 40 });
     await sleep(800);
     const delay = tapDelay(await probe(this.t, "tapRecord"));
-    check.expect(delay.ms !== null && delay.ms < thresholds.maxTapDelayMs, `tree row: ${delay.from} → click ${delay.ms ?? "?"} ms (< ${thresholds.maxTapDelayMs})`);
+    if (this.gestures)
+      check.expect(delay.ms !== null && delay.ms < thresholds.maxTapDelayMs, `tree row: ${delay.from} → click ${delay.ms ?? "?"} ms (< ${thresholds.maxTapDelayMs})`);
     const path = await this.app.path();
     check.expect(path.startsWith("/notes/"), `the tap opened the note (${path})`);
+    if (!this.gestures)
+      check.manual(`${noGestures}, and a click alone has no touchend to time it from: tap a toolbar button and a tree row: each responds at once, with no 300 ms wait.`);
   }
 
   // ------------------------------------------------------------------ 5.05
@@ -471,9 +684,11 @@ export class DeviceChecks {
     await this.app.openNote(this.data.noteTitle);
     judgeStyles("button (Rich text)", await probe(this.t, "styles", richTextToggle, properties), true);
     judgeStyles("button (More)", await probe(this.t, "styles", moreButton, properties), true);
-    const record = await this.pressed(richTextToggle, 900);
-    check.expect((record?.selection ?? "") === "", `held 900 ms on "Rich text": selected text ${JSON.stringify(record?.selection ?? "")}`);
-    check.info(`context menu event during the long press: ${record?.contextMenu ?? "?"}`);
+    if (this.gestures) {
+      const record = await this.pressed(richTextToggle, 900);
+      check.expect((record?.selection ?? "") === "", `held 900 ms on "Rich text": selected text ${JSON.stringify(record?.selection ?? "")}`);
+      check.info(`context menu event during the long press: ${record?.contextMenu ?? "?"}`);
+    } else check.manual(`${noGestures}: long-press "Rich text" in a note and a row in the notes list: no text gets selected and no callout menu opens.`);
 
     await this.app.home();
     judgeStyles("Recent row", await probe(this.t, "styles", recentRow, properties), true);
@@ -505,6 +720,12 @@ export class DeviceChecks {
     await this.app.home();
     const insets = await probe(this.t, "insets");
     check.info(`env(safe-area-inset-*)${suffix}: top ${insets.top}, right ${insets.right}, bottom ${insets.bottom}, left ${insets.left} px`);
+    if (!landscape) {
+      const meta = await this.t.execute('var m = document.querySelector(\'meta[name="viewport"]\'); return m ? m.getAttribute("content") : null;').catch(() => null);
+      check.info(
+        `insets read as the app's CSS reads them (padding: env(safe-area-inset-*, 0px), app/globals.css), under viewport "${String(meta)}"; in a Safari tab the browser's own bars cover the notch and home indicator, so 0 there is expected`,
+      );
+    }
     await this.clear(check, `sidebar${suffix}`, sidebar, ["top", "bottom", "sides"]);
     await this.shot(check, `home${landscape ? "-landscape" : ""}`);
     await this.app.openPalette();
@@ -539,6 +760,7 @@ export class DeviceChecks {
     } else check.fail("Move to sheet didn't open");
 
     await tapOn(this.t, bodyField);
+    await ensureFocus(this.t, bodyField);
     if (await waitForSpec(this.t, formatBar, 4000)) {
       await sleep(800);
       await this.clear(check, "format bar", formatBar, ["bottom", "sides"]);
@@ -557,7 +779,11 @@ export class DeviceChecks {
         await this.shot(check, "share-page");
       } else check.fail("share page didn't show the note");
     } else check.fail("share page: no share link was created");
-    check.info("Undo toast: measured while the test note is deleted at the end (below)");
+    check.info(
+      this.cleanupBrowser
+        ? "Undo toast: measured only when the clean-up deletes the test note on this device (it runs in desktop Chromium unless that won't open)"
+        : "Undo toast: measured while the test note is deleted at the end (below)",
+    );
     check.info(
       "not measured: the Update available notice (it needs a new deployment; e2e/install.spec.ts checks it against emulated insets) and the installed app's own window (see 5.15)",
     );
@@ -595,6 +821,8 @@ export class DeviceChecks {
   private async formatBarCheck(check: Check) {
     await this.app.openNote(this.data.longTitle);
     await tapOn(this.t, bodyField);
+    const how = await ensureFocus(this.t, bodyField, 300);
+    if (how !== "tap") check.info(`the tap didn't focus the body; ${how ? `focused by ${how}` : "nothing focused it"}`);
     // During the keyboard's show animation: how far the bar strays from the viewport's bottom.
     let worstGap = 0;
     const started = Date.now();
@@ -620,15 +848,23 @@ export class DeviceChecks {
     check.info(`largest gap while the keyboard came up (sampled for 0.9 s): ${Math.round(worstGap)} px`);
     await this.shot(check, keyboard ? "keyboard" : "no-keyboard");
 
-    const state = await this.app.state();
-    const middle = { x: state.viewport.innerWidth / 2, y: state.viewport.vvHeight * 0.6 };
-    await this.t.swipe([middle, { x: middle.x, y: middle.y - 250 }], 350);
-    await sleep(500);
-    const scrolled = await probe(this.t, "formatBar");
-    check.expect(scrolled.shown && gap(scrolled) <= thresholds.maxBarGapPx, `after scrolling the note: bar ${scrolled.shown ? `bottom ${scrolled.barBottom}, viewport bottom ${scrolled.vvBottom}` : "gone"}`);
+    if (this.swipes) {
+      const state = await this.app.state();
+      // The finger goes down in the note's margin, beside the text, not on the focused text itself
+      // (a drag that starts on focused text can be a selection or caret drag rather than a scroll).
+      const scroller = await probe(this.t, "scrollerOf", bodyField);
+      const body = await probe(this.t, "locate", bodyField);
+      const margin = scroller.found && body.found ? scroller.x + scroller.width - (body.x + body.width) : 0;
+      const x = margin >= 12 ? Math.round(body.x + body.width + margin / 2) : state.viewport.innerWidth / 2;
+      const start = { x, y: state.viewport.vvHeight * 0.6 };
+      await this.t.swipe([start, { x, y: start.y - 250 }], 350);
+      await sleep(500);
+      const scrolled = await probe(this.t, "formatBar");
+      check.expect(scrolled.shown && gap(scrolled) <= thresholds.maxBarGapPx, `after scrolling the note: bar ${scrolled.shown ? `bottom ${scrolled.barBottom}, viewport bottom ${scrolled.vvBottom}` : "gone"}`);
+    } else check.manual(`${this.noSwipes}: with the keyboard up in a long note, scroll the note with a finger: the formatting bar stays on the keyboard.`);
 
     await probe(this.t, "caretToEnd", bodyField);
-    await this.t.type(" end");
+    await typeChecked(this.t, " end", bodyField, "the long note's body");
     await sleep(700);
     const typing = await probe(this.t, "formatBar");
     const caretClear = !!typing.caret && typing.barTop !== null && typing.caret.bottom <= typing.barTop + 0.5;
@@ -646,6 +882,10 @@ export class DeviceChecks {
   private async edgeSwipe(check: Check) {
     if (this.device.form === "tablet") {
       check.skip("on a tablet the note sits beside the sidebar: there is no swipe back");
+      return;
+    }
+    if (!this.swipes) {
+      check.manual(`${this.noSwipes}: in a note, flick from the left edge: it goes back to the notes once (no double back); drag slowly to a quarter of the width and let go: it snaps back.`);
       return;
     }
     await this.app.openNote(this.data.noteTitle);
@@ -679,10 +919,26 @@ export class DeviceChecks {
   // ------------------------------------------------------------------ 5.10
 
   private async rubberBanding(check: Check) {
+    try {
+      await this.rubberBandingSteps(check);
+    } finally {
+      // The programmatic scroll below, or a flick, must not leave the page scrolled for the next check.
+      await this.t.execute("scrollTo(0, 0); return scrollY;").catch(() => undefined);
+    }
+  }
+
+  private async rubberBandingSteps(check: Check) {
     await this.app.home();
     const home = await probe(this.t, "overscroll");
+    await this.t.execute("scrollTo(0, 0); return scrollY;");
     check.expect(home.html.y === "none" && home.body.y === "none", `html overscroll-behavior-y ${home.html.y}, body ${home.body.y} (none: no pull to refresh, the page never moves)`);
-    check.expect(home.pageMovedTo === 0, `the document doesn't scroll: scrollTo(0, 200) left it at ${home.pageMovedTo} (height ${home.documentScrollHeight} of ${home.innerHeight})`);
+    const scrollText = `scrollTo(0, 200) left it at ${home.pageMovedTo} (height ${home.documentScrollHeight} of ${home.innerHeight})`;
+    const engine = await probe(this.t, "engine");
+    if (home.pageMovedTo !== 0 && engine === "webkit" && home.documentScrollHeight <= home.innerHeight + 1)
+      // WebKit lets a script scroll the layout viewport even when the document is no taller than it
+      // (the room it keeps for the visual viewport and Safari's own bars); a finger can't (judged below).
+      check.info(`a script can move the document on WebKit: ${scrollText}, although it is no taller than the viewport; not a failure: judged by whether a finger moves it`);
+    else check.expect(home.pageMovedTo === 0, `the document doesn't scroll: ${scrollText}`);
     const judge = (where: string, scrollers: typeof home.scrollers) => {
       for (const scroller of scrollers) {
         const axis = scroller.scrolls.includes("y") ? scroller.y : scroller.x;
@@ -691,24 +947,32 @@ export class DeviceChecks {
     };
     judge("home", home.scrollers);
 
-    await probe(this.t, "mark", "before");
-    const nav = await probe(this.t, "locate", notesNav);
-    const x = nav.found ? nav.cx : 100;
-    const top = nav.found ? nav.y + 10 : 150;
-    await probe(this.t, "scrollBy", notesNav, -100_000);
-    for (let pull = 0; pull < 2; pull++) {
-      await this.t.swipe([{ x, y: top }, { x, y: top + 150 }, { x, y: top + 400 }], 300);
-      await sleep(400);
+    if (this.swipes) {
+      await probe(this.t, "mark", "before");
+      const nav = await probe(this.t, "locate", notesNav);
+      const x = nav.found ? nav.cx : 100;
+      const top = nav.found ? nav.y + 10 : 150;
+      await probe(this.t, "scrollBy", notesNav, -100_000);
+      for (let pull = 0; pull < 2; pull++) {
+        await this.t.swipe([{ x, y: top }, { x, y: top + 150 }, { x, y: top + 400 }], 300);
+        await sleep(400);
+      }
+      await sleep(1500);
+      const marker = await probe(this.t, "marker").catch(() => null);
+      const state = await this.app.state();
+      check.expect(marker === "before", `pulling down on the tree twice didn't reload the page (marker ${marker === "before" ? "kept" : "lost"})`);
+      check.expect(state.viewport.scrollY === 0, `the page stayed put: scrollY ${state.viewport.scrollY}`);
     }
-    await sleep(1500);
-    const marker = await probe(this.t, "marker").catch(() => null);
-    const state = await this.app.state();
-    check.expect(marker === "before", `pulling down on the tree twice didn't reload the page (marker ${marker === "before" ? "kept" : "lost"})`);
-    check.expect(state.viewport.scrollY === 0, `the page stayed put: scrollY ${state.viewport.scrollY}`);
 
     await this.app.openNote(this.data.longTitle);
     const note = await probe(this.t, "overscroll");
+    await this.t.execute("scrollTo(0, 0); return scrollY;");
     judge("long note", note.scrollers);
+    if (!this.swipes) {
+      check.manual(`${this.noSwipes}: pull down on the notes list twice, and flick a long note up past its end a few times: the page itself never moves or reloads; only the list and the note bounce.`);
+      return;
+    }
+    const state = await this.app.state();
     const middle = { x: state.viewport.innerWidth / 2, y: state.viewport.innerHeight * 0.7 };
     for (let flick = 0; flick < 4; flick++) await this.t.swipe([middle, { x: middle.x, y: middle.y - 400 }], 150);
     await sleep(800);
@@ -732,6 +996,7 @@ export class DeviceChecks {
     const note = await probe(this.t, "shell");
     check.expect(note.height !== null && Math.abs(note.height - note.innerHeight) <= 1 && note.scrollY === 0, `note open: shell height ${note.height} of ${note.innerHeight}, page scrollY ${note.scrollY}`);
     await tapOn(this.t, titleField);
+    await ensureFocus(this.t, titleField, 300);
     await sleep(900);
     const typing = await probe(this.t, "shell");
     const focused = await probe(this.t, "focused");
@@ -796,6 +1061,8 @@ export class DeviceChecks {
     }
     await this.t.setReducedMotion(true);
     try {
+      // Safari restarts for it (ios.ts): a new session, maybe with empty site data.
+      if (this.device.platform === "ios" && this.keeper) await this.awaitNotebook(check, "after the restart for Reduce Motion");
       await this.app.home();
       const state = await this.app.state();
       if (!state.reducedMotion) {
@@ -810,8 +1077,14 @@ export class DeviceChecks {
       );
 
       if (this.device.form === "phone") {
-        // The note push: a fade in place.
-        if (await this.app.findRow(this.data.noteTitle)) {
+        // The note push: a fade in place. A row not there yet may still be syncing: wait, then look once more.
+        let row = await this.app.findRow(this.data.noteTitle);
+        if (!row) {
+          const back = await this.awaitNotebook(check, `the row "${this.data.noteTitle}" wasn't in the tree yet`, 60_000);
+          await this.app.home();
+          row = back ? await this.app.findRow(this.data.noteTitle) : null;
+        }
+        if (row) {
           await probe(this.t, "watchNoteScreen");
           await tapOn(this.t, treeRowOf(this.data.noteTitle));
           await sleep(1400);
@@ -824,11 +1097,13 @@ export class DeviceChecks {
       } else await this.app.openNote(this.data.noteTitle);
       await this.app.openNote(this.data.noteTitle);
 
-      const held = pressedState(await this.pressed(richTextToggle));
-      check.expect(
-        held.scale === 1 && held.opacity <= thresholds.maxReducedPressOpacity,
-        `pressed control: smallest scale ${held.scale}, lowest opacity ${held.opacity} (a fade, no scale; ${held.text})`,
-      );
+      if (this.gestures) {
+        const held = pressedState(await this.pressed(richTextToggle));
+        check.expect(
+          held.scale === 1 && held.opacity <= thresholds.maxReducedPressOpacity,
+          `pressed control: smallest scale ${held.scale}, lowest opacity ${held.opacity} (a fade, no scale; ${held.text})`,
+        );
+      } else check.manual(`${noGestures}: with Reduce Motion on, press and hold "Rich text": it fades a little instead of shrinking; flick a note back from the left edge: it fades where you let go.`);
 
       await tapOn(this.t, moreButton);
       if (await waitForSpec(this.t, { role: "menu" }, 3000)) {
@@ -856,6 +1131,10 @@ export class DeviceChecks {
           await this.app.dismiss(sheet);
         }
         // A swiped note fades where it was let go.
+        if (!this.swipes) {
+          if (this.gestures) check.manual(`${this.noSwipes}: with Reduce Motion on, open a note and flick it back from the left edge: it fades where you let go instead of sliding.`);
+          return;
+        }
         const state2 = await this.app.state();
         const y = Math.round(state2.viewport.innerHeight * 0.55);
         await probe(this.t, "watchNoteScreen");
@@ -885,7 +1164,7 @@ export class DeviceChecks {
       await this.t.press("Meta+k");
       const focused = await waitFor(() => probe(this.t, "focused"), (value) => !!value?.element?.includes("Search notes"), 3000);
       if (!check.expect(!!focused?.element?.includes("Search notes"), `⌘K focused the palette's search (${focused?.element ?? "nothing"})`)) return;
-      await this.t.type(command);
+      await typeChecked(this.t, command, paletteField, "the palette's search");
       const option: Spec = { role: "option", name: command };
       await waitForSpec(this.t, option, 3000);
       // The arrow keys move to the command when something else matched first.
@@ -909,18 +1188,67 @@ export class DeviceChecks {
     await dialogOpens("Share", { role: "dialog", name: "Share" });
 
     await this.app.home();
-    if (await this.app.findRow(this.data.noteTitle)) {
-      await probe(this.t, "focus", treeRowOf(this.data.noteTitle));
-      await this.t.press("Tab");
-      const onActions = await waitFor(() => probe(this.t, "focused"), (value) => !!value?.element?.includes("Actions"), 2000);
-      check.expect(!!onActions?.element?.includes("Actions"), `Tab from the row reached its "…" (${onActions?.element})`);
+    if (!(await this.app.findRow(this.data.noteTitle))) {
+      check.fail(`the row "${this.data.noteTitle}" never rendered`);
+      return;
+    }
+    const row = treeRowOf(this.data.noteTitle);
+    const actions = rowActionsOf(this.data.noteTitle);
+    const manual: string[] = [];
+    const tab = await this.tabFromRow(row);
+    if (tab.reached) check.ok(`Tab from the row reached its "…" (focus put on the row by ${tab.placedBy})`);
+    else if (!tab.placedBy) manual.push(`focus couldn't be put on the row (${tab.tried.join("; ")}), so Tab from it wasn't tried`);
+    else if (tab.landed !== null && tab.landed === tab.firstTabbable)
+      manual.push(
+        `Tab went to the first control on the page (${tab.landed}) although the row had focus (by ${tab.placedBy}, checked with document.activeElement): Safari's Tab under automation started from the top of the page, not from the focus a script or click put on the row`,
+      );
+    else check.fail(`Tab from the row reached its "…" (${tab.landed ?? "nothing focused"}; the row had focus by ${tab.placedBy})`);
+
+    // Enter on "…": from Tab's focus, else from focus put on it directly.
+    const onActions = tab.reached || (await this.placeFocus(actions)).placedBy !== null;
+    if (!onActions) manual.push(`focus couldn't be put on the row's "…", so Enter on it wasn't tried`);
+    else {
       await this.t.press("Enter");
       if (await waitForSpec(this.t, { role: "menu" }, 3000)) {
         const menu = await probe(this.t, "motion", { role: "menu" });
         check.expect(menu?.animationName === "none" && menu?.transitionDuration === "0s", `Enter on "…": menu animation ${menu?.animationName}, transition ${menu?.transitionDuration}`);
         await this.t.press("Escape");
-      } else check.fail(`Enter on "…" didn't open the menu`);
-    } else check.fail(`the row "${this.data.noteTitle}" never rendered`);
+      } else check.fail(`Enter on "…" didn't open the menu (focus: ${(await probe(this.t, "focused")).element ?? "none"})`);
+    }
+    if (manual.length > 0) check.manual(`${manual.join("; ")}. With a hardware keyboard on the iPad: focus a note's row in the sidebar, press Tab: its "…" gets focus; press Enter: the menu opens with no animation.`);
+  }
+
+  /**
+   * Puts focus on `spec` in a way that can be checked: focus from script, then
+   * WebDriver's element click and focus from script again, each checked with
+   * document.activeElement. Returns how it got there, or null, with what was tried.
+   */
+  private async placeFocus(spec: Spec) {
+    const tried: string[] = [];
+    const focused = () => probe(this.t, "isFocused", spec);
+    await probe(this.t, "focus", spec);
+    if (await waitFor(focused, (value) => value === true, 500, 100)) return { placedBy: "script focus", tried };
+    tried.push(`script focus left it on ${(await probe(this.t, "focused")).element ?? "nothing"}`);
+    if (this.t.clickElement) {
+      await this.t.clickElement(spec).catch((error: unknown) => tried.push(`element click: ${message(error)}`));
+      await sleep(400);
+      if (await focused()) return { placedBy: "element click", tried };
+      await probe(this.t, "focus", spec);
+      if (await waitFor(focused, (value) => value === true, 500, 100)) return { placedBy: "element click, then script focus", tried };
+      tried.push(`element click, then script focus, left it on ${(await probe(this.t, "focused")).element ?? "nothing"}`);
+    }
+    return { placedBy: null, tried };
+  }
+
+  /** Tab from a tree row: where focus was put first (checked), and where Tab took it. */
+  private async tabFromRow(row: Spec) {
+    const placed = await this.placeFocus(row);
+    if (!placed.placedBy) return { ...placed, reached: false, landed: null, firstTabbable: null };
+    const firstTabbable = await probe(this.t, "firstTabbable");
+    await this.t.press("Tab");
+    const after = await waitFor(() => probe(this.t, "focused"), (value) => !!value?.element?.includes("Actions"), 2000);
+    const landed = after?.element ?? null;
+    return { ...placed, reached: !!landed?.includes("Actions"), landed, firstTabbable };
   }
 
   // ------------------------------------------------------------------ 5.15
