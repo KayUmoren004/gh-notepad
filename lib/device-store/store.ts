@@ -61,7 +61,8 @@ export async function openDeviceStore(options: DeviceStoreOptions): Promise<Devi
     db.conflicts.toArray(),
   ]);
 
-  const memory = createDeviceMemory(db, { notes, notebooks: notebookRows, attachments: attachmentRows, folders: folderRows, conflicts: conflictRows }, { writeDelayMs, journal: createJournal(storage, account.id) });
+  const journal = createJournal(storage, account.id);
+  const memory = createDeviceMemory(db, { notes, notebooks: notebookRows, attachments: attachmentRows, folders: folderRows, conflicts: conflictRows }, { writeDelayMs, journal });
   const { entries, notebooks, attachments, folders, folderMoves, queues } = memory;
   const { getState, subscribe, publish, schedule, flush, changed, putFolder, dropNote, dropFolderForGood, deleteTrashed } = memory;
   /** Object URLs made for showing device copies, revoked when the store closes. */
