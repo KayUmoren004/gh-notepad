@@ -343,7 +343,7 @@ export async function calibrateSession(transport: Transport, slug: string, envir
     environment.push(`${slug} input tried: ${calibration.lines.join(" | ")}`);
   } catch (error) {
     const text = error instanceof Error ? error.message.split("\n")[0] : String(error);
-    say(`  input calibration failed (${text}); taps stay as they were`);
+    say(`  input calibration failed (${text}); ${stop() ? "a new session follows" : "taps stay as they were"}`);
     environment.push(`${slug} input: calibration failed (${text}); taps stay as touch actions`);
   }
   if (stop()) return;
@@ -355,7 +355,7 @@ export async function calibrateSession(transport: Transport, slug: string, envir
     environment.push(`${slug} typing tried: ${typing.lines.join(" | ")}`);
   } catch (error) {
     const text = error instanceof Error ? error.message.split("\n")[0] : String(error);
-    say(`  typing calibration failed (${text}); typing stays as it was`);
+    say(`  typing calibration failed (${text}); ${stop() ? "a new session follows" : "typing stays as it was"}`);
     environment.push(`${slug} typing: calibration failed (${text}); typing stays as it was`);
   }
 }

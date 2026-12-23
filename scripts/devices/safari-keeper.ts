@@ -84,10 +84,10 @@ export class SafariKeeper implements SessionKeeper {
     throw new Error(`Safari's session was lost ${after}, and no new session worked (${failures.join("; ")})`);
   }
 
-  /** The header line, e.g. "ipad sessions: 3 (recovered after: during 5.08 (…); 1 started by 5.13 to apply Reduce Motion)". */
+  /** The header line, e.g. "ipad sessions: 3 (recovered after losing it during 5.08 (…); 1 started by 5.13 to apply Reduce Motion)". */
   summary() {
     const notes = [
-      ...(this.recoveries.length ? [`recovered after: ${this.recoveries.join("; ")}`] : []),
+      ...(this.recoveries.length ? [`recovered after losing it ${this.recoveries.join("; ")}`] : []),
       ...(this.transport.restartsForReducedMotion ? [`${this.transport.restartsForReducedMotion} started by 5.13 to apply Reduce Motion`] : []),
     ];
     return `${this.slug} sessions: ${this.transport.sessionsStarted}${notes.length ? ` (${notes.join("; ")})` : ""}`;
