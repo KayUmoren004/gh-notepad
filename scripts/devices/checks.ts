@@ -1093,18 +1093,67 @@ export class DeviceChecks {
     await dialogOpens("Share", { role: "dialog", name: "Share" });
 
     await this.app.home();
-    if (await this.app.findRow(this.data.noteTitle)) {
-      await probe(this.t, "focus", treeRowOf(this.data.noteTitle));
-      await this.t.press("Tab");
-      const onActions = await waitFor(() => probe(this.t, "focused"), (value) => !!value?.element?.includes("Actions"), 2000);
-      check.expect(!!onActions?.element?.includes("Actions"), `Tab from the row reached its "…" (${onActions?.element})`);
+    if (!(await this.app.findRow(this.data.noteTitle))) {
+      check.fail(`the row "${this.data.noteTitle}" never rendered`);
+      return;
+    }
+    const row = treeRowOf(this.data.noteTitle);
+    const actions = rowActionsOf(this.data.noteTitle);
+    const manual: string[] = [];
+    const tab = await this.tabFromRow(row);
+    if (tab.reached) check.ok(`Tab from the row reached its "…" (focus put on the row by ${tab.placedBy})`);
+    else if (!tab.placedBy) manual.push(`focus couldn't be put on the row (${tab.tried.join("; ")}), so Tab from it wasn't tried`);
+    else if (tab.landed !== null && tab.landed === tab.firstTabbable)
+      manual.push(
+        `Tab went to the first control on the page (${tab.landed}) although the row had focus (by ${tab.placedBy}, checked with document.activeElement): Safari's Tab under automation started from the top of the page, not from the focus a script or click put on the row`,
+      );
+    else check.fail(`Tab from the row reached its "…" (${tab.landed ?? "nothing focused"}; the row had focus by ${tab.placedBy})`);
+
+    // Enter on "…": from Tab's focus, else from focus put on it directly.
+    const onActions = tab.reached || (await this.placeFocus(actions)).placedBy !== null;
+    if (!onActions) manual.push(`focus couldn't be put on the row's "…", so Enter on it wasn't tried`);
+    else {
       await this.t.press("Enter");
       if (await waitForSpec(this.t, { role: "menu" }, 3000)) {
         const menu = await probe(this.t, "motion", { role: "menu" });
         check.expect(menu?.animationName === "none" && menu?.transitionDuration === "0s", `Enter on "…": menu animation ${menu?.animationName}, transition ${menu?.transitionDuration}`);
         await this.t.press("Escape");
-      } else check.fail(`Enter on "…" didn't open the menu`);
-    } else check.fail(`the row "${this.data.noteTitle}" never rendered`);
+      } else check.fail(`Enter on "…" didn't open the menu (focus: ${(await probe(this.t, "focused")).element ?? "none"})`);
+    }
+    if (manual.length > 0) check.manual(`${manual.join("; ")}. With a hardware keyboard on the iPad: focus a note's row in the sidebar, press Tab: its "…" gets focus; press Enter: the menu opens with no animation.`);
+  }
+
+  /**
+   * Puts focus on `spec` in a way that can be checked: focus from script, then
+   * WebDriver's element click and focus from script again, each checked with
+   * document.activeElement. Returns how it got there, or null, with what was tried.
+   */
+  private async placeFocus(spec: Spec) {
+    const tried: string[] = [];
+    const focused = () => probe(this.t, "isFocused", spec);
+    await probe(this.t, "focus", spec);
+    if (await waitFor(focused, (value) => value === true, 500, 100)) return { placedBy: "script focus", tried };
+    tried.push(`script focus left it on ${(await probe(this.t, "focused")).element ?? "nothing"}`);
+    if (this.t.clickElement) {
+      await this.t.clickElement(spec).catch((error: unknown) => tried.push(`element click: ${message(error)}`));
+      await sleep(400);
+      if (await focused()) return { placedBy: "element click", tried };
+      await probe(this.t, "focus", spec);
+      if (await waitFor(focused, (value) => value === true, 500, 100)) return { placedBy: "element click, then script focus", tried };
+      tried.push(`element click, then script focus, left it on ${(await probe(this.t, "focused")).element ?? "nothing"}`);
+    }
+    return { placedBy: null, tried };
+  }
+
+  /** Tab from a tree row: where focus was put first (checked), and where Tab took it. */
+  private async tabFromRow(row: Spec) {
+    const placed = await this.placeFocus(row);
+    if (!placed.placedBy) return { ...placed, reached: false, landed: null, firstTabbable: null };
+    const firstTabbable = await probe(this.t, "firstTabbable");
+    await this.t.press("Tab");
+    const after = await waitFor(() => probe(this.t, "focused"), (value) => !!value?.element?.includes("Actions"), 2000);
+    const landed = after?.element ?? null;
+    return { ...placed, reached: !!landed?.includes("Actions"), landed, firstTabbable };
   }
 
   // ------------------------------------------------------------------ 5.15

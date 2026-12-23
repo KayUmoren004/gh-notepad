@@ -754,6 +754,16 @@ export function probeLibrary() {
       return boxOf(document.documentElement);
     },
 
+    /** The first control Tab reaches from the top of the page (document order, tabindex ≥ 0, visible), as "tag \"name\"". */
+    firstTabbable(): string | null {
+      const candidates = document.querySelectorAll<HTMLElement>('a[href], button, input, textarea, select, summary, [tabindex], [contenteditable="true"]');
+      for (const element of candidates) {
+        if (element.tabIndex < 0 || (element as HTMLButtonElement).disabled || !visible(element)) continue;
+        return describe(element);
+      }
+      return null;
+    },
+
     /** Whether `spec` (or something inside it) has focus. */
     isFocused(spec: Spec): boolean {
       const element = find(spec);
