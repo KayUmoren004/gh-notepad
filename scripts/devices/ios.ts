@@ -326,6 +326,8 @@ export class SafariTransport implements Transport {
     try {
       this.session = await WebDriverSession.create(this.driver.url, capabilities);
       this.sessionsStarted++;
+      // Release Actions completes every tap here: a hang (after a drag, before swipes were turned off) mustn't outlive its session.
+      this.releaseOff = null;
     } catch (error) {
       const text = error instanceof Error ? error.message : String(error);
       throw new Error(`Safari on ${this.simulator.name} wouldn't start under WebDriver (${text}).\n${iosSetupSteps.join("\n")}`);
@@ -506,32 +508,34 @@ Promise.resolve().then(function () { return (async function () { ${script} })();
 
   /**
    * One pointer action sequence, on a fresh pointer id, so nothing carries over to
-   * the next. Release Actions (W3C: lifts whatever is still pressed) follows only
-   * when the sequence may have left the finger down: it failed part-way (with an
-   * answer: a sequence with no answer took the session, and there is nothing left
-   * to release), or it is the calibration's "up through release actions". On
-   * iOS 26.5 Release Actions after a touch drag never answered and took the session
-   * with it, so it isn't sent after every tap, it is bounded short, and once it gets
-   * no answer it is never sent again on this simulator.
+   * the next, always followed by Release Actions (W3C: lifts whatever is still
+   * pressed). On iOS 26.5 the release is what completes a tap: without it the
+   * finger's down arrives and its up and click never do (owner's run at ebb2d32:
+   * every pointer method "down delivered; up and click missing", except "up
+   * through release actions"), while with it plain touch taps arrive whole (runs
+   * at 029b720 and f826ee7). After a touch drag Release Actions never answered and
+   * took the session with it, so swipes are tested once and turned off (calibrate.ts),
+   * the release is bounded short, and once it gets no answer it isn't sent again in
+   * that session. A sequence with no answer took the session: nothing to release.
    */
   private async pointer(input: PointerInput, actions: Action[], timeoutMs?: number) {
     const id = `finger-${++this.pointerCount}`;
-    const needsRelease = input.sequence === "release";
-    let failed = false;
+    const required = input.sequence === "release";
+    let lostSession = false;
     try {
       await this.s.performActions([{ type: "pointer", id, parameters: { pointerType: input.pointerType }, actions }], timeoutMs);
     } catch (error) {
-      failed = !(error instanceof SessionLostError);
+      lostSession = error instanceof SessionLostError;
       throw error;
     } finally {
-      if (needsRelease || failed) await this.release(needsRelease && !failed);
+      if (!lostSession) await this.release(required);
     }
   }
 
   /** Release Actions, bounded (webdriver.ts); `required`: its failure is the caller's (the up is sent by it). */
   private async release(required: boolean) {
     if (this.releaseOff) {
-      if (required) throw new Error(`Release Actions is off on this simulator (${this.releaseOff})`);
+      if (required) throw new Error(`Release Actions is off in this session (${this.releaseOff})`);
       return;
     }
     if (this.lost) return;
@@ -540,7 +544,7 @@ Promise.resolve().then(function () { return (async function () { ${script} })();
     } catch (error) {
       if (error instanceof SessionLostError && /request timeout/.test(error.reason)) {
         this.releaseOff = `${error.reason}, and Safari's session stopped answering`;
-        this.log(`    Release Actions is off from now on: ${this.releaseOff}`);
+        this.log(`    Release Actions is off for the rest of this session: ${this.releaseOff}`);
       }
       if (required) throw error;
     }
