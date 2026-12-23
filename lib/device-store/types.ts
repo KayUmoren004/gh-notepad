@@ -340,6 +340,11 @@ export interface DeviceStoreOptions extends DatabaseOptions {
   account: Account;
   /** Delay of the trailing write after a change. Default 250 ms. */
   writeDelayMs?: number;
+  /**
+   * Where the journal keeps changes until IndexedDB has them (`journal.ts`).
+   * Default: the browser's localStorage, where there is one.
+   */
+  storage?: Storage;
   now?: () => number;
   newId?: () => string;
 }

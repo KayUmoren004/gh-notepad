@@ -22,6 +22,7 @@ import {
 } from "@/lib/notebook-format";
 import { canonicalTags, indexTags } from "@/lib/tags";
 import { NotepadDatabase, type AttachmentRow, type NoteRow } from "./database";
+import { createJournal, replayJournal } from "./journal";
 import { createSyncLedger } from "./ledger";
 import { createDeviceMemory, parse, rowKey } from "./memory";
 import type { DeviceStore, DeviceStoreOptions } from "./types";
@@ -47,8 +48,11 @@ export async function openDeviceStore(options: DeviceStoreOptions): Promise<Devi
   const writeDelayMs = options.writeDelayMs ?? 250;
   const personalNotebook = personalNotebookId(account.login);
 
+  const storage = options.storage ?? defaultStorage();
   const db = new NotepadDatabase(account.id, options);
   await db.open();
+  // What the last page journalled but IndexedDB may have lost as it went.
+  await replayJournal(db, storage, account.id);
   const [notes, notebookRows, attachmentRows, folderRows, conflictRows] = await Promise.all([
     db.notes.toArray(),
     db.notebooks.toArray(),
@@ -57,7 +61,7 @@ export async function openDeviceStore(options: DeviceStoreOptions): Promise<Devi
     db.conflicts.toArray(),
   ]);
 
-  const memory = createDeviceMemory(db, { notes, notebooks: notebookRows, attachments: attachmentRows, folders: folderRows, conflicts: conflictRows }, { writeDelayMs });
+  const memory = createDeviceMemory(db, { notes, notebooks: notebookRows, attachments: attachmentRows, folders: folderRows, conflicts: conflictRows }, { writeDelayMs, journal: createJournal(storage, account.id) });
   const { entries, notebooks, attachments, folders, folderMoves, queues } = memory;
   const { getState, subscribe, publish, schedule, flush, changed, putFolder, dropNote, dropFolderForGood, deleteTrashed } = memory;
   /** Object URLs made for showing device copies, revoked when the store closes. */
@@ -388,4 +392,13 @@ export async function openDeviceStore(options: DeviceStoreOptions): Promise<Devi
       db.close();
     },
   };
+}
+
+/** The browser's localStorage, where there is one and it isn't blocked. */
+function defaultStorage(): Storage | undefined {
+  try {
+    return typeof localStorage === "undefined" ? undefined : localStorage;
+  } catch {
+    return undefined; // Blocked by the browser's privacy settings.
+  }
 }
