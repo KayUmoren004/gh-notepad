@@ -133,7 +133,7 @@ test("on a desktop the sidebar tree sits beside the centred editor, under a top 
   const titleBox = (await title.boundingBox())!;
   const editorCentre = sidebarBox.width + (1440 - sidebarBox.width) / 2;
   expect(Math.abs(titleBox.x + titleBox.width / 2 - editorCentre)).toBeLessThan(2);
-  expect(titleBox.width).toBeLessThanOrEqual(640);
+  expect(titleBox.width).toBeLessThanOrEqual(1024 - 48);
   const topBar = (await breadcrumbOf(page).locator("xpath=ancestor::header").boundingBox())!;
   expect(topBar.height).toBe(48);
 
@@ -237,6 +237,56 @@ test("a link to a note that isn't on this device says so once sync has looked", 
   // A note that is in the notebook opens straight from its link.
   await page.goto(`/notes/${ids.cedar}`);
   await expect(titleOf(page)).toHaveValue("Cedar");
+});
+
+test("a note's width is a choice of three, from its More menu or the palette, and stays on this device", async ({
+  page,
+  signInAs,
+  fakeGitHub,
+  isMobile,
+}, testInfo) => {
+  test.skip(isMobile, "a phone's note already fills the screen");
+  await page.setViewportSize({ width: 1920, height: 900 });
+  const login = shellMembers[testInfo.project.name].tree;
+  await seedTree(fakeGitHub, login);
+  await openTreeNotebook(page, signInAs, login);
+  await notebooksOf(page).getByRole("button", { name: "Plan", exact: true }).click();
+  const title = titleOf(page);
+  await expect(title).toHaveValue("Plan");
+  const widthOf = async () => (await title.boundingBox())!.width;
+  const sidebarWidth = (await sidebarOf(page).boundingBox())!.width;
+  // The column's width less its padding: 64rem, 80rem, and at Max all the space beside the sidebar.
+  const widths = { default: 1024 - 48, mid: 1280 - 48, max: 1920 - sidebarWidth - 48 };
+  expect(await widthOf()).toBe(widths.default);
+
+  await page.getByRole("button", { name: "More" }).click();
+  await expect(page.getByRole("menuitemradio", { name: "Default" })).toHaveAttribute("aria-checked", "true");
+  await page.getByRole("menuitemradio", { name: "Mid" }).click();
+  await expect(page.getByRole("menuitemradio", { name: "Mid" })).toHaveAttribute("aria-checked", "true");
+  await page.keyboard.press("Escape");
+  await expect.poll(widthOf).toBe(widths.mid);
+  // Still centred in the space beside the sidebar.
+  const box = (await title.boundingBox())!;
+  expect(Math.abs(box.x + box.width / 2 - (sidebarWidth + (1920 - sidebarWidth) / 2))).toBeLessThan(2);
+
+  // The device remembers, for every note.
+  await page.reload();
+  await expect(title).toHaveValue("Plan");
+  await expect.poll(widthOf).toBe(widths.mid);
+  await notebooksOf(page).getByRole("button", { name: "Cedar", exact: true }).click();
+  await expect(title).toHaveValue("Cedar");
+  expect(await widthOf()).toBe(widths.mid);
+
+  // The palette offers the other two.
+  await page.keyboard.press("ControlOrMeta+k");
+  await page.keyboard.type("note width max");
+  await page.keyboard.press("Enter");
+  await expect.poll(widthOf).toBe(widths.max);
+  await page.screenshot({ path: testInfo.outputPath("width-max-1920.png") });
+  await page.keyboard.press("ControlOrMeta+k");
+  await page.keyboard.type("note width default");
+  await page.keyboard.press("Enter");
+  await expect.poll(widthOf).toBe(widths.default);
 });
 
 test("the sidebar collapses, from a button or the keyboard, and stays collapsed on this device", async ({

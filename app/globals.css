@@ -90,6 +90,15 @@
   }
 }
 
+/* ---------------------------------------------------------------- Layout */
+
+@theme {
+  /* The note column's widths, chosen per device (`max-w-note`, `-mid`, `-max`); Max is the whole window on most screens. */
+  --container-note: 64rem;
+  --container-note-mid: 80rem;
+  --container-note-max: 180rem;
+}
+
 /* ---------------------------------------------------------------- Safe areas */
 
 /* The viewport is `viewport-fit=cover`: chrome paints edge to edge and pads its content clear of notches. */
