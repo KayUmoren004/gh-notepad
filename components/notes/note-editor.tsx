@@ -8,10 +8,16 @@ import { RichTextMode, type RichTextModeHandle } from "@/components/rich-text-mo
 import { ShareButton } from "@/components/share";
 import { DESKTOP, TopBar, useMediaQuery, type BackHandler } from "@/components/shell";
 import { ModeToggle, SourceMode } from "@/components/source-mode";
-import { DropdownMenuCheckboxItem } from "@/components/ui/dropdown-menu";
+import {
+  DropdownMenuGroup,
+  DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuSeparator,
+} from "@/components/ui/dropdown-menu";
 import { cn } from "@/lib/utils";
 import { breadcrumbOf } from "@/lib/notebook-tree";
-import { useFullWidth } from "./full-width";
+import { NOTE_WIDTHS, useNoteWidth, type NoteWidth } from "./note-width";
 import { MoreMenu } from "./more-menu";
 import { useNoteImages } from "./note-images";
 import {
@@ -34,14 +40,14 @@ type BodyHandle = Pick<RichTextModeHandle, "focus" | "selection" | "placeCursor"
 const isModeShortcut = (event: KeyboardEvent) =>
   (event.metaKey || event.ctrlKey) && event.shiftKey && !event.altKey && event.key.toLowerCase() === "m";
 
-/** The palette lists the width switch while a note is open on a desktop. */
-function FullWidthPaletteAction({ fullWidth, onChange }: { fullWidth: boolean; onChange: (next: boolean) => void }) {
+/** The palette lists a note width while a note is open on a desktop. */
+function WidthPaletteAction({ width, label, onChange }: { width: NoteWidth; label: string; onChange: (next: NoteWidth) => void }) {
   usePaletteAction({
-    id: "note-width",
-    label: fullWidth ? "Use centred width" : "Use full width",
-    keywords: "wide narrow column layout",
+    id: `note-width-${width}`,
+    label: `Note width: ${label}`,
+    keywords: "wide narrow full column layout",
     icon: MoveHorizontal,
-    run: () => onChange(!fullWidth),
+    run: () => onChange(width),
   });
   return null;
 }
@@ -51,8 +57,8 @@ function FullWidthPaletteAction({ fullWidth, onChange }: { fullWidth: boolean; o
  * body in rich text mode or source mode, saved to the device as they change. A
  * sync that changes the body is merged into the open mode in place. The mode
  * is remembered per note on this device, and switching carries the cursor to
- * near the same place. On a desktop the column can be widened ("Full width"),
- * one choice for every note on this device. Self-contained, so layouts can place it anywhere.
+ * near the same place. On a desktop the column's width is a choice of three,
+ * one for every note on this device. Self-contained, so layouts can place it anywhere.
  */
 export function NoteEditor({
   noteId,
@@ -78,7 +84,7 @@ export function NoteEditor({
   // After a switch: the cursor to put in the other mode as soon as it exists.
   const carried = useRef<{ anchor: CursorAnchor; focus: boolean } | null>(null);
   const history = useHistoryPanel();
-  const [fullWidth, setFullWidth] = useFullWidth();
+  const [width, setWidth] = useNoteWidth();
   // A phone's note already fills the screen: the choice is offered where it changes something.
   const desktop = useMediaQuery(DESKTOP);
 
@@ -167,19 +173,31 @@ export function NoteEditor({
           <ShareButton noteId={noteId} />
           <MoreMenu note={note} onRename={() => (title.current?.focus(), title.current?.select())}>
             {desktop && (
-              <DropdownMenuCheckboxItem checked={fullWidth} onCheckedChange={setFullWidth}>
-                <MoveHorizontal aria-hidden />
-                Full width
-              </DropdownMenuCheckboxItem>
+              <>
+                <DropdownMenuSeparator />
+                <DropdownMenuGroup>
+                  <DropdownMenuLabel>Width</DropdownMenuLabel>
+                  <DropdownMenuRadioGroup value={width.value} onValueChange={(next) => setWidth(next as NoteWidth)}>
+                    {NOTE_WIDTHS.map(({ value, label }) => (
+                      <DropdownMenuRadioItem key={value} value={value}>
+                        {label}
+                      </DropdownMenuRadioItem>
+                    ))}
+                  </DropdownMenuRadioGroup>
+                </DropdownMenuGroup>
+              </>
             )}
           </MoreMenu>
         </div>
       </TopBar>
 
-      {desktop && <FullWidthPaletteAction fullWidth={fullWidth} onChange={setFullWidth} />}
+      {desktop &&
+        NOTE_WIDTHS.filter(({ value }) => value !== width.value).map(({ value, label }) => (
+          <WidthPaletteAction key={value} width={value} label={label} onChange={setWidth} />
+        ))}
       <div className="flex min-h-0 flex-1">
       <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain pb-safe">
-        <div className={cn("mx-auto flex w-full flex-col gap-4 px-6 pt-3 pb-24 md:pt-14", fullWidth ? "max-w-note-wide" : "max-w-2xl")}>
+        <div className={cn("mx-auto flex w-full flex-col gap-4 px-6 pt-3 pb-24 md:pt-14", width.className)}>
           {/* A textarea so a long title wraps in full; it stays one line of text: Enter moves to the body, pasted line breaks become spaces. */}
           <textarea
             ref={title}
