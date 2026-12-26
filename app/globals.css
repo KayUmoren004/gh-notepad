@@ -90,6 +90,13 @@
   }
 }
 
+/* ---------------------------------------------------------------- Layout */
+
+@theme {
+  /* The note column at "Full width" (`max-w-note-wide`): wide, but still a line the eye can follow. */
+  --container-note-wide: 64rem;
+}
+
 /* ---------------------------------------------------------------- Safe areas */
 
 /* The viewport is `viewport-fit=cover`: chrome paints edge to edge and pads its content clear of notches. */

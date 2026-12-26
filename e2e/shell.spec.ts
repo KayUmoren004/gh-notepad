@@ -239,6 +239,51 @@ test("a link to a note that isn't on this device says so once sync has looked", 
   await expect(titleOf(page)).toHaveValue("Cedar");
 });
 
+test("a note widens to full width from its More menu or the palette, and stays wide on this device", async ({
+  page,
+  signInAs,
+  fakeGitHub,
+  isMobile,
+}, testInfo) => {
+  test.skip(isMobile, "a phone's note already fills the screen");
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const login = shellMembers[testInfo.project.name].tree;
+  await seedTree(fakeGitHub, login);
+  await openTreeNotebook(page, signInAs, login);
+  await notebooksOf(page).getByRole("button", { name: "Plan", exact: true }).click();
+  const title = titleOf(page);
+  await expect(title).toHaveValue("Plan");
+  const widthOf = async () => (await title.boundingBox())!.width;
+  const sidebarWidth = (await sidebarOf(page).boundingBox())!.width;
+  expect(await widthOf()).toBeLessThanOrEqual(640);
+
+  await page.getByRole("button", { name: "More" }).click();
+  const item = page.getByRole("menuitemcheckbox", { name: "Full width" });
+  await expect(item).toHaveAttribute("aria-checked", "false");
+  await item.click();
+  await expect(item).toHaveAttribute("aria-checked", "true");
+  await page.keyboard.press("Escape");
+  await expect.poll(widthOf).toBeGreaterThan(800);
+  // Still centred in the space beside the sidebar.
+  const box = (await title.boundingBox())!;
+  expect(Math.abs(box.x + box.width / 2 - (sidebarWidth + (1440 - sidebarWidth) / 2))).toBeLessThan(2);
+  await page.screenshot({ path: testInfo.outputPath("full-width-1440.png") });
+
+  // The device remembers, for every note.
+  await page.reload();
+  await expect(title).toHaveValue("Plan");
+  await expect.poll(widthOf).toBeGreaterThan(800);
+  await notebooksOf(page).getByRole("button", { name: "Cedar", exact: true }).click();
+  await expect(title).toHaveValue("Cedar");
+  expect(await widthOf()).toBeGreaterThan(800);
+
+  // The palette switches it back.
+  await page.keyboard.press("ControlOrMeta+k");
+  await page.keyboard.type("centred width");
+  await page.keyboard.press("Enter");
+  await expect.poll(widthOf).toBeLessThanOrEqual(640);
+});
+
 test("the sidebar collapses, from a button or the keyboard, and stays collapsed on this device", async ({
   page,
   signInAs,

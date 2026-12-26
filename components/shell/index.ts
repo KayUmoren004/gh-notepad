@@ -6,7 +6,8 @@
  *   is a history entry made with pushState, so the device store stays open
  *   and nothing is fetched. `/notes/trash` shows the Trash view there instead.
  * - Desktop (`DESKTOP`): the sidebar beside a centred editor, collapsible and
- *   remembered per device (`SidebarProvider`). Phone: the sidebar is the home
+ *   remembered per device (`SidebarProvider`). Other per-device choices go
+ *   through `useDevicePreference` (localStorage, never synced). Phone: the sidebar is the home
  *   screen and `NoteScreen` pushes the note over it.
  * - On a phone the browser's toolbar and status bar take the colour of the
  *   screen shown (`useThemeColor`): the sidebar's at home, the page's in a note.
@@ -26,6 +27,7 @@
  * editor is in (the `/dev/rich-text` harness has neither).
  */
 export { Breadcrumb } from "./breadcrumb";
+export { useDevicePreference } from "./device-preferences";
 export { NewFolderAction, NewFolderDialog, type FolderPlace, type NewFolderDialogProps } from "./folder-dialogs";
 export { DESKTOP, newNoteShortcutLabel, useMediaQuery } from "./media";
 export { MoveToSheet, type MoveToSheetProps } from "./move-to-sheet";
